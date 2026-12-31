@@ -136,6 +136,10 @@ Das ZIP liegt danach in `dist/`.
 
 Für eine neue Version erhöhst du die Nummer in `src/Jellyfin.Plugin.AniworldBridge.csproj`, pushst und setzt den passenden Tag, zum Beispiel `v1.0.1.0`. GitHub baut das Release dann selbst.
 
+### Lizenz
+
+Das Plugin steht unter der [GPLv3](LICENSE).
+
 ## English
 
 A Jellyfin plugin that passes requests from [Seerr](https://github.com/seerr-team/seerr) to [AniWorld-Downloader](https://github.com/phoenixthrush/AniWorld-Downloader). Whoever requests a series sees the progress in Jellyfin. As soon as the first episode is done, the series is in the library.
@@ -271,3 +275,7 @@ dotnet publish src -c Release
 The ZIP is then in `dist/`.
 
 For a new version, raise the number in `src/Jellyfin.Plugin.AniworldBridge.csproj`, push, and set the matching tag, for example `v1.0.1.0`. GitHub then builds the release.
+
+### License
+
+The plugin is licensed under the [GPLv3](LICENSE).
