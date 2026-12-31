@@ -126,6 +126,13 @@
                 <p class="abTestResult" style="white-space: pre-line"></p>
             </form>
 
+            <h2 class="sectionTitle" data-de="Fehlende Folgen">Missing episodes</h2>
+            <p data-de="Findet Folgen, die mitten in einer Staffel fehlen, auch bei Serien, die nie angefragt wurden. Geladen wird erst, wenn du klickst.">Finds episodes that are missing in the middle of a season, also for series nobody requested. Nothing is downloaded until you click.</p>
+            <button is="emby-button" type="button" class="raised abFindGaps"><span data-de="Nach Lücken suchen">Find gaps</span></button>
+            <button is="emby-button" type="button" class="raised abFillGaps" style="display: none"><span data-de="Alle laden">Download all</span></button>
+            <p class="abGapResult"></p>
+            <div class="abGaps"></div>
+
             <h2 class="sectionTitle" data-de="Verlauf">History</h2>
             <p data-de="Offene Anfragen werden täglich noch einmal geprüft, damit neue Folgen nachkommen. Was du gelöscht oder abgebrochen hast, wird dabei nicht wieder geladen. „Erneut“ lädt alles, was fehlt.">Open requests are checked again every day so that new episodes follow. Anything you deleted or cancelled is not downloaded again. “Retry” downloads everything that is missing.</p>
             <p><span class="abState"></span> <a is="emby-linkbutton" class="button-link abQueue" target="_blank" rel="noopener" data-de="Warteschlange im Downloader öffnen" hidden>Open the queue in the downloader</a></p>
@@ -146,6 +153,7 @@
             let timer;
             let editing = false;
             let german = false;
+            let gaps = [];
 
             const t = (en, de) => german ? de : en;
 
@@ -170,6 +178,7 @@
             function setLanguage(language) {
                 german = language === 'de';
                 translate();
+                renderGaps();
             }
 
             const call = (type, path, body) => ApiClient.ajax({
@@ -265,6 +274,7 @@
                 info.style.whiteSpace = 'normal';
                 info.textContent = [
                     entry.Message,
+                    entry.IsGap && t('missing episodes', 'fehlende Folgen'),
                     entry.RequestedBy && t('by ', 'von ') + entry.RequestedBy,
                     new Date(entry.Updated).toLocaleString(),
                     entry.NextAttempt && entry.State !== 'Waiting' && t('next check ', 'nächste Prüfung ') + new Date(entry.NextAttempt).toLocaleString()
@@ -306,6 +316,73 @@
                     if (!editing) page.querySelector('.abEntries').replaceChildren(...status.Entries.map(renderEntry));
                 });
             }
+
+            function describeGap(gap) {
+                return gap.Seasons.map(season => {
+                    const some = season.Episodes.slice(0, 12).join(', ');
+                    const rest = season.Episodes.length > 12 ? t(' and ', ' und ') + (season.Episodes.length - 12) + t(' more', ' weitere') : '';
+                    return t('Season ', 'Staffel ') + season.Season + ': ' + (season.Episodes.length === 1 ? t('episode ', 'Folge ') : t('episodes ', 'Folgen ')) + some + rest;
+                }).join(' · ');
+            }
+
+            function renderGaps() {
+                page.querySelector('.abGaps').replaceChildren(...gaps.map(gap => {
+                    const row = document.createElement('div');
+                    row.className = 'listItem listItem-border';
+                    const body = document.createElement('div');
+                    body.className = 'listItemBody two-line';
+                    const title = document.createElement('div');
+                    title.className = 'listItemBodyText';
+                    title.textContent = gap.Title;
+                    const info = document.createElement('div');
+                    info.className = 'listItemBodyText secondary';
+                    info.style.whiteSpace = 'normal';
+                    info.textContent = describeGap(gap) + (gap.note ? ' · ' + t(...gap.note) : '');
+                    body.append(title, info);
+                    row.append(body);
+                    if (!gap.sent) row.append(button(t('Download', 'Laden'), () => fill(gap)));
+                    return row;
+                }));
+                page.querySelector('.abFillGaps').style.display = gaps.filter(gap => !gap.sent).length > 1 ? '' : 'none';
+            }
+
+            async function findGaps() {
+                const result = page.querySelector('.abGapResult');
+                result.textContent = t('Searching …', 'Suche läuft …');
+                try {
+                    gaps = await call('GET', 'Gaps');
+                    gaps.filter(gap => gap.Active).forEach(gap => { gap.sent = true; gap.note = ['already downloading', 'lädt schon']; });
+                    const count = gaps.reduce((sum, gap) => sum + gap.Seasons.reduce((n, season) => n + season.Episodes.length, 0), 0);
+                    result.textContent = count === 0 ? t('No gaps found.', 'Keine Lücken gefunden.')
+                        : t('Missing episodes: ', 'Fehlende Folgen: ') + count + t(', series: ', ', Serien: ') + gaps.length;
+                } catch {
+                    gaps = [];
+                    result.textContent = t('The search did not work, the Jellyfin log has the details.', 'Die Suche hat nicht geklappt, Details stehen im Jellyfin-Log.');
+                }
+
+                renderGaps();
+            }
+
+            async function fill(gap) {
+                try {
+                    await call('POST', 'Gaps/' + gap.TmdbId);
+                    gap.sent = true;
+                    gap.note = ['passed on, see the history below', 'übernommen, der Stand steht unten im Verlauf'];
+                } catch (error) {
+                    gap.note = error?.status === 409
+                        ? ['please set up and test the connection above first', 'bitte zuerst oben die Verbindung einrichten und testen']
+                        : ['that did not work', 'das hat nicht geklappt'];
+                }
+
+                renderGaps();
+                await refresh();
+            }
+
+            page.querySelector('.abFindGaps').addEventListener('click', findGaps);
+            page.querySelector('.abFillGaps').addEventListener('click', async () => {
+                // Nacheinander, damit im Verlauf nichts durcheinandergerät
+                for (const gap of gaps.filter(g => !g.sent)) await fill(gap);
+            });
 
             page.querySelector('.abForm').addEventListener('submit', event => {
                 event.preventDefault();

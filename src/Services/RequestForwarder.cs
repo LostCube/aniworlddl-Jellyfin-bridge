@@ -6,6 +6,17 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 /// <summary>Titel und TMDB-Daten zu einer Anfrage. Bei Filmen gibt es nur den Titel.</summary>
 public record RequestDetails(string Title, SeerrTv? Show, SeerrTv? German);
 
+/// <summary>Was geladen werden soll: ganze Staffeln aus einer Anfrage oder einzelne Folgen, die in Jellyfin fehlen.</summary>
+/// <param name="TmdbId">Nummer der Serie bei TMDB.</param>
+/// <param name="Seasons">Angefragte Staffeln nach der Zählung von Seerr.</param>
+/// <param name="IsPending">Ob die Anfrage noch nicht genehmigt ist.</param>
+/// <param name="Gaps">Fehlende Folgen je Staffel nach der Zählung in Jellyfin, null bei einer Anfrage.</param>
+public record Order(int TmdbId, IReadOnlySet<int> Seasons, bool IsPending, IReadOnlyDictionary<int, List<int>>? Gaps = null)
+{
+    public static Order From(SeerrRequest request) =>
+        new(request.Media.TmdbId, (request.Seasons ?? []).Select(s => s.SeasonNumber).ToHashSet(), request.Status == SeerrRequest.Pending);
+}
+
 /// <summary>Übersetzt eine einzelne Seerr-Anfrage in Downloads.</summary>
 public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, SeriesFinder finder, LibraryLookup library, ILogger<RequestForwarder> logger)
 {
@@ -25,13 +36,13 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         path is not null && path.IsDefaultFor(Source.AniWorld.Key) && !path.IsDefaultFor(Source.SerienStream.Key);
 
     /// <summary>Holt den Titel und die TMDB-Daten zu einer Anfrage.</summary>
-    /// <param name="request">Die Anfrage aus Seerr.</param>
+    /// <param name="id">Nummer bei TMDB.</param>
+    /// <param name="isSeries">Ob es eine Serie ist, sonst ein Film.</param>
     /// <param name="cancellationToken">Abbruch.</param>
     /// <returns>Die Angaben zur Anfrage.</returns>
-    public async Task<RequestDetails> DescribeAsync(SeerrRequest request, CancellationToken cancellationToken)
+    public async Task<RequestDetails> DescribeAsync(int id, bool isSeries, CancellationToken cancellationToken)
     {
-        var id = request.Media.TmdbId;
-        if (request.Type != "tv")
+        if (!isSeries)
         {
             var movie = await seerr.GetMovieAsync(id, UserTexts.Language, cancellationToken).ConfigureAwait(false);
             return new RequestDetails(movie.Title ?? $"TMDB {id}", null, null);
@@ -46,19 +57,19 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
     }
 
     /// <summary>Bearbeitet eine Anfrage und liefert ihren neuen Stand.</summary>
-    /// <param name="request">Die Anfrage aus Seerr.</param>
+    /// <param name="order">Was geladen werden soll.</param>
     /// <param name="details">Die Angaben aus <see cref="DescribeAsync"/>.</param>
     /// <param name="entry">Der bisherige Stand.</param>
     /// <param name="cancellationToken">Abbruch.</param>
     /// <returns>Der neue Stand.</returns>
-    public async Task<ForwardEntry> ForwardAsync(SeerrRequest request, RequestDetails details, ForwardEntry entry, CancellationToken cancellationToken)
+    public async Task<ForwardEntry> ForwardAsync(Order order, RequestDetails details, ForwardEntry entry, CancellationToken cancellationToken)
     {
         if (details is not { Show: { } show, German: { } german })
         {
             return entry.With(ForwardState.Ignored, UserText.Of(TextKey.MoviesIgnored)) with { NextAttempt = null };
         }
 
-        var owned = library.Find(request.Media.TmdbId, show.ExternalIds?.ImdbId);
+        var owned = library.Find(order.TmdbId, show.ExternalIds?.ImdbId);
         var paths = await aniworld.GetPathsAsync(cancellationToken).ConfigureAwait(false);
         var home = owned.Folder is null ? null : paths.Find(p => p.IsFolder(owned.Folder));
         if (home is null && owned.Folder is not null)
@@ -82,7 +93,6 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var (source, match) = found;
         // Ein Anime gehört auch dann in den Anime-Ordner, wenn der eingetragene Link zu SerienStream führt
         var path = home ?? paths.Find(p => p.IsDefaultFor(isAnime ? Source.AniWorld.Key : source.Key));
-        var requested = (request.Seasons ?? []).Select(s => s.SeasonNumber).ToHashSet();
         var tmdb = (show.Seasons ?? []).Where(s => s.SeasonNumber > 0).Select(s => new SeasonSize(s.SeasonNumber, s.EpisodeCount)).ToList();
         var listed = await aniworld.GetSeasonsAsync(match.Url, cancellationToken).ConfigureAwait(false);
         if (listed.Count == 0)
@@ -93,9 +103,22 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
 
         var seasons = listed.Where(s => !s.AreMovies).ToList();
         var sizes = seasons.Select(s => new SeasonSize(s.SeasonNumber, s.EpisodeCount ?? 0)).ToList();
+        if (order.Gaps is { } gaps)
+        {
+            if (entry.Corrected)
+            {
+                entry = await StopOutdatedAsync(entry, url => IsSameSeries(url, match.Url), cancellationToken).ConfigureAwait(false);
+            }
+
+            var places = seasons.Where(s => gaps.ContainsKey(s.SeasonNumber))
+                .ToDictionary(s => s, s => (Func<AwEpisode, bool>)(e => gaps[s.SeasonNumber].Contains(e.EpisodeNumber)));
+            var around = new OwnedEpisodes(owned.Episodes, link?.Season is null ? SeasonMapper.Compare(tmdb, sizes) : null, true);
+            return await QueueAsync(order, WithTarget(), found, places, 0, around, path?.Id, cancellationToken).ConfigureAwait(false);
+        }
+
         var ranges = link?.Season is { } only
             ? [.. seasons.Where(s => s.SeasonNumber == only).Select(s => new SeasonRange(only, 1, int.MaxValue))]
-            : SeasonMapper.Map(requested, tmdb, sizes);
+            : SeasonMapper.Map(order.Seasons, tmdb, sizes);
         if (ranges is not null && (entry.Corrected || !IsSameSeries(entry.SeriesUrl, match.Url)))
         {
             entry = await StopOutdatedAsync(
@@ -112,12 +135,16 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             return Later(entry, ForwardState.NotFound, UserText.Of(TextKey.SeasonNotYet, source.Name));
         }
 
-        var wanted = ranges.GroupBy(r => r.Season).ToDictionary(g => seasons.Find(s => s.SeasonNumber == g.Key)!, g => g.ToList());
-        var expected = tmdb.Where(s => requested.Contains(s.Number)).Sum(s => s.Count);
-        entry = entry with { Target = path is null ? null : new LibraryTarget(request.Media.TmdbId, show.ExternalIds?.ImdbId, path.Folder) };
+        var wanted = ranges.GroupBy(r => r.Season).ToDictionary(
+            g => seasons.Find(s => s.SeasonNumber == g.Key)!,
+            g => (Func<AwEpisode, bool>)(e => g.Any(r => r.Contains(e.Index, seasons.Find(s => s.SeasonNumber == g.Key)!.EpisodeCount))));
+        var expected = tmdb.Where(s => order.Seasons.Contains(s.Number)).Sum(s => s.Count);
         // Wer eine Staffel der Seite einträgt, legt damit auch fest, dass deren Nummern gelten
         var inLibrary = new OwnedEpisodes(owned.Episodes, link?.Season is null ? SeasonMapper.Compare(tmdb, sizes) : null);
-        return await QueueAsync(request, entry, found, wanted, expected, inLibrary, path?.Id, cancellationToken).ConfigureAwait(false);
+        return await QueueAsync(order, WithTarget(), found, wanted, expected, inLibrary, path?.Id, cancellationToken).ConfigureAwait(false);
+
+        ForwardEntry WithTarget() =>
+            entry with { Target = path is null ? null : new LibraryTarget(order.TmdbId, show.ExternalIds?.ImdbId, path.Folder) };
     }
 
     /// <summary>Ob eine Folge zu dem gehört, was geladen werden soll.</summary>
@@ -168,10 +195,10 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
     }
 
     private async Task<ForwardEntry> QueueAsync(
-        SeerrRequest request,
+        Order order,
         ForwardEntry entry,
         SeriesMatch found,
-        Dictionary<AwSeason, List<SeasonRange>> wanted,
+        Dictionary<AwSeason, Func<AwEpisode, bool>> wanted,
         int expected,
         OwnedEpisodes owned,
         int? pathId,
@@ -194,10 +221,10 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var failed = 0;
         var lost = 0;
         UserText? conflict = null;
-        foreach (var (season, ranges) in wanted)
+        foreach (var (season, isWanted) in wanted)
         {
             var episodes = (await aniworld.GetEpisodesAsync(season.Url, cancellationToken).ConfigureAwait(false))
-                .Where(e => ranges.Any(r => r.Contains(e.Index, season.EpisodeCount)))
+                .Where(isWanted)
                 .ToList();
             var before = progress.GetValueOrDefault(season.SeasonNumber, SeasonProgress.Empty);
             var present = new SortedSet<int>(before.Present);
@@ -260,7 +287,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         }
 
         var count = load.Values.Sum(l => l.Count);
-        if (request.Status == SeerrRequest.Pending && config.ApprovalLimit > 0 && count > config.ApprovalLimit)
+        if (order.IsPending && config.ApprovalLimit > 0 && count > config.ApprovalLimit)
         {
             return entry.With(ForwardState.Approval, UserText.Of(TextKey.TooMany, count, config.ApprovalLimit)) with { Needed = count, NextAttempt = null };
         }
@@ -306,6 +333,11 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         if (lost > 0)
         {
             return Later(entry, ForwardState.Cancelled, UserText.Of(TextKey.Lost, lost));
+        }
+
+        if (total == 0 && order.Gaps is { } gaps)
+        {
+            return entry.With(ForwardState.NotFound, UserText.Of(TextKey.EpisodesNotThere, gaps.Values.Sum(g => g.Count), source.Name)) with { NextAttempt = null };
         }
 
         if (unavailable == total)

@@ -72,6 +72,7 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
 /// <param name="Text">Dieselbe Erklärung als Schlüssel mit Werten, damit sie in jeder Sprache erscheinen kann.</param>
 /// <param name="Corrected">Die Zuordnung wurde gerade von Hand geändert: Eigene Aufträge, die nicht mehr dazu passen, werden angehalten.</param>
 /// <param name="Finished">Wann zuletzt ein Download fertig wurde. Die tägliche Prüfung ändert daran nichts.</param>
+/// <param name="Gaps">Fehlende Folgen je Staffel, wenn der Eintrag eine Lücke in Jellyfin schließt. Dazu gibt es keine Anfrage in Seerr, die Nummer ist deshalb negativ.</param>
 public record ForwardEntry(
     int RequestId,
     DateTime Created,
@@ -95,7 +96,8 @@ public record ForwardEntry(
     int? Needed = null,
     UserText? Text = null,
     bool Corrected = false,
-    DateTime? Finished = null)
+    DateTime? Finished = null,
+    Dictionary<int, List<int>>? Gaps = null)
 {
     /// <summary>Merkt sich die Zeit, wenn der Eintrag gerade fertig geworden ist.</summary>
     /// <param name="before">Der Stand davor.</param>
@@ -172,7 +174,7 @@ public class RequestStore(ILogger<RequestStore> logger)
     {
         lock (_lock)
         {
-            return [.. Load().Values.OrderByDescending(e => e.RequestId)];
+            return [.. Load().Values.OrderByDescending(e => e.Created).ThenByDescending(e => e.RequestId)];
         }
     }
 

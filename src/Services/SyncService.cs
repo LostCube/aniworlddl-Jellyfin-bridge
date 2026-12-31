@@ -53,6 +53,28 @@ public class SyncService(
         return true;
     }
 
+    /// <summary>Nimmt fehlende Folgen einer Serie auf, als hätte sie jemand angefragt.</summary>
+    /// <param name="gap">Die Serie und was fehlt.</param>
+    /// <param name="userId">Wer darum gebeten hat.</param>
+    /// <returns>Ob es geklappt hat. Vor dem ersten Durchlauf geht es nicht, sonst gälte der Altbestand als neu.</returns>
+    public bool Fill(SeriesGap gap, Guid userId)
+    {
+        if (store.IsNew)
+        {
+            return false;
+        }
+
+        // Dieselbe Serie behält ihren Eintrag, samt Link und laufendem Auftrag
+        var id = -gap.TmdbId;
+        var entry = store.Get(id) ?? new ForwardEntry(id, DateTime.UtcNow, gap.Title, null, ForwardState.Waiting, string.Empty, DateTime.UtcNow);
+        store.Save(entry.With(ForwardState.Waiting, UserText.Of(TextKey.Working)) with
+        {
+            Created = DateTime.UtcNow, Updated = DateTime.UtcNow, NextAttempt = DateTime.UtcNow, Attempts = 0, Manual = true, UserId = userId, Gaps = gap.Seasons
+        });
+        Wake();
+        return true;
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Der Host wartet sonst mit dem Start, bis hier zum ersten Mal gewartet wird
@@ -159,7 +181,7 @@ public class SyncService(
                     continue;
                 }
 
-                entry = await ProcessAsync(request, entry, cancellationToken).ConfigureAwait(false);
+                entry = await ProcessAsync(entry, request.Media.TmdbId, request.Type == "tv", Order.From(request), cancellationToken).ConfigureAwait(false);
                 if (entry.Attempts > 0)
                 {
                     // Ein Dienst ist gestört oder bremst: Pause bis zum nächsten Durchlauf statt weiter anzufragen
@@ -169,6 +191,16 @@ public class SyncService(
                 if (pending && config.ApproveInSeerr && entry.State is ForwardState.Sent or ForwardState.Done)
                 {
                     await ApproveAsync(request, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            foreach (var entry in store.GetAll().Where(e => e.Gaps is not null && IsDue(e, false, config)))
+            {
+                var tmdbId = -entry.RequestId;
+                var result = await ProcessAsync(entry, tmdbId, true, new Order(tmdbId, new HashSet<int>(), false, entry.Gaps), cancellationToken).ConfigureAwait(false);
+                if (result.Attempts > 0)
+                {
+                    break;
                 }
             }
 
@@ -201,7 +233,7 @@ public class SyncService(
             var entry = NewEntry(request).With(ForwardState.Ignored, UserText.Of(TextKey.BeforeSetup));
             try
             {
-                entry = entry with { Title = (await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false)).Title };
+                entry = entry with { Title = (await forwarder.DescribeAsync(request.Media.TmdbId, request.Type == "tv", cancellationToken).ConfigureAwait(false)).Title };
             }
             catch (ServiceException)
             {
@@ -263,7 +295,7 @@ public class SyncService(
     {
         var ids = open.Select(r => r.Id).ToHashSet();
         var closed = store.GetAll()
-            .Where(e => !ids.Contains(e.RequestId) && (e.NextAttempt is not null || IsUnfinished(e)))
+            .Where(e => e.Gaps is null && !ids.Contains(e.RequestId) && (e.NextAttempt is not null || IsUnfinished(e)))
             .ToList();
         if (closed.Count > 0)
         {
@@ -289,7 +321,7 @@ public class SyncService(
         }
     }
 
-    private async Task<ForwardEntry> ProcessAsync(SeerrRequest request, ForwardEntry entry, CancellationToken cancellationToken)
+    private async Task<ForwardEntry> ProcessAsync(ForwardEntry entry, int tmdbId, bool isSeries, Order order, CancellationToken cancellationToken)
     {
         var before = entry;
 
@@ -298,19 +330,19 @@ public class SyncService(
         store.Save(working);
         try
         {
-            var details = await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false);
+            var details = await forwarder.DescribeAsync(tmdbId, isSeries, cancellationToken).ConfigureAwait(false);
             entry = entry with { Title = details.Title };
-            entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0, Corrected = false };
+            entry = await forwarder.ForwardAsync(order, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0, Corrected = false };
             // Braucht „Erneut“ erst eine Genehmigung, gilt es danach weiter
             entry = entry with { Manual = entry.Manual && entry.State == ForwardState.Approval };
-            logger.LogInformation("Request {Id} ({Title}): {Message}", request.Id, entry.Title, entry.Message);
+            logger.LogInformation("Request {Id} ({Title}): {Message}", entry.RequestId, entry.Title, entry.Message);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             // Wartezeit verdoppelt sich: 1, 2, 4 ... höchstens 60 Minuten
             var attempts = entry.Attempts + 1;
             var delay = TimeSpan.FromMinutes(Math.Min(60, Math.Pow(2, Math.Min(attempts, 7) - 1)));
-            logger.LogWarning(ex, "Request {Id} failed, trying again in {Delay}", request.Id, delay);
+            logger.LogWarning(ex, "Request {Id} failed, trying again in {Delay}", entry.RequestId, delay);
             entry = ex is ServiceException known
                 ? entry.With(ForwardState.Error, known.Text)
                 : entry with { State = ForwardState.Error, Text = null, Message = ex.Message };

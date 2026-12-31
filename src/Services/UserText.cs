@@ -32,6 +32,7 @@ public enum TextKey
     NotFound,
     AnimeNotFound,
     SeasonNotYet,
+    EpisodesNotThere,
     SeasonsDiffer,
     SeasonTaken,
     SeasonUnclear,
@@ -141,6 +142,9 @@ public static class UserTexts
             "Not found on AniWorld, and anime is never downloaded from SerienStream. Use “Link” to assign the series yourself.",
             "Auf AniWorld nicht gefunden, und Anime werden nicht über SerienStream geladen. Mit „Link“ kannst du die Serie selbst zuordnen."),
         [TextKey.SeasonNotYet] = ("{0} does not have this season yet.", "Die Staffel gibt es auf {0} noch nicht."),
+        [TextKey.EpisodesNotThere] = (
+            "{1} does not have the missing episode either.|{1} does not have the missing episodes either.",
+            "Die fehlende Folge gibt es auch auf {1} nicht.|Die fehlenden Folgen gibt es auch auf {1} nicht."),
         [TextKey.SeasonsDiffer] = (
             "Seerr and {0} split the seasons differently. Please enter the right season with “Link”.",
             "Seerr und {0} teilen die Staffeln verschieden ein. Bitte trag mit „Link“ die richtige Staffel ein."),

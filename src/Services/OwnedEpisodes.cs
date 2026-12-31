@@ -97,7 +97,8 @@ public sealed class SeasonNumbers(IReadOnlyList<SeasonSpan> tmdb, IReadOnlyList<
 /// <summary>Beantwortet für einzelne Folgen der Seite, ob Jellyfin sie schon hat.</summary>
 /// <param name="owned">Vorhandene Folgen als Paare aus Staffel und Folge.</param>
 /// <param name="numbers">Vergleich der Einteilungen, null wenn die Nummern der Seite gelten sollen.</param>
-public sealed class OwnedEpisodes(IReadOnlySet<(int Season, int Episode)> owned, SeasonNumbers? numbers)
+/// <param name="fillsGap">Ob eine bestimmte Nummer gefüllt werden soll. Zählt Jellyfin anders als die Seite, steckt dort eine andere Folge dahinter.</param>
+public sealed class OwnedEpisodes(IReadOnlySet<(int Season, int Episode)> owned, SeasonNumbers? numbers, bool fillsGap = false)
 {
     private readonly Numbering _numbering = numbers?.Detect(owned) ?? Numbering.Site;
 
@@ -115,6 +116,11 @@ public sealed class OwnedEpisodes(IReadOnlySet<(int Season, int Episode)> owned,
         if (_numbering == Numbering.Site || wasSent || number != index || other == (season, index))
         {
             return bySite ? Presence.Present : Presence.Missing;
+        }
+
+        if (fillsGap)
+        {
+            return Presence.Unclear;
         }
 
         var byTmdb = owned.Contains(other);

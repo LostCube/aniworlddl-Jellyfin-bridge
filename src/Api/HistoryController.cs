@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Jellyfin.Plugin.AniworldBridge.Clients;
 using Jellyfin.Plugin.AniworldBridge.Services;
 using MediaBrowser.Common.Api;
@@ -11,7 +12,7 @@ namespace Jellyfin.Plugin.AniworldBridge.Api;
 [ApiController]
 [Authorize(Policy = Policies.RequiresElevation)]
 [Route("AniworldBridge")]
-public class HistoryController(SeerrClient seerr, AniworldClient aniworld, RequestStore store, SyncService sync) : ControllerBase
+public class HistoryController(SeerrClient seerr, AniworldClient aniworld, RequestStore store, SyncService sync, LibraryLookup library) : ControllerBase
 {
     /// <summary>Verlauf und Zustand.</summary>
     /// <response code="200">Der aktuelle Stand.</response>
@@ -23,7 +24,7 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         {
             sync.LastSync,
             sync.LastError,
-            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, Message = e.GetMessage(), e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
+            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, Message = e.GetMessage(), e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, IsGap = e.Gaps is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
         };
 
     /// <summary>Prüft beide Verbindungen mit den gespeicherten Einstellungen.</summary>
@@ -101,6 +102,36 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         return url is not null && SeriesLink.Parse(url) is null
             ? BadRequest()
             : Restart(requestId, entry => entry with { Link = url, Corrected = entry.Corrected || url != entry.Link });
+    }
+
+    /// <summary>Sucht in Jellyfin nach Folgen, die mitten in einer Staffel fehlen.</summary>
+    /// <response code="200">Die Serien mit Lücken.</response>
+    /// <returns>Die Serien mit Lücken.</returns>
+    [HttpGet("Gaps")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<object>> GetGaps() =>
+        library.FindGaps()
+            .Select(g => new { g.TmdbId, g.Title, Seasons = g.Seasons.Select(s => new { Season = s.Key, Episodes = s.Value }), Active = store.Get(-g.TmdbId)?.Jobs is not null })
+            .ToList<object>();
+
+    /// <summary>Lädt die fehlenden Folgen einer Serie.</summary>
+    /// <param name="tmdbId">Nummer der Serie bei TMDB.</param>
+    /// <response code="204">Vorgemerkt.</response>
+    /// <response code="404">Bei dieser Serie fehlt nichts.</response>
+    /// <response code="409">Das Plugin ist noch nicht fertig eingerichtet.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpPost("Gaps/{tmdbId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult Fill(int tmdbId)
+    {
+        if (library.FindGaps().Find(g => g.TmdbId == tmdbId) is not { } gap)
+        {
+            return NotFound();
+        }
+
+        return sync.Fill(gap, Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var user) ? user : Guid.Empty) ? NoContent() : Conflict();
     }
 
     private static async Task<string> Check(Func<Task<UserText>> action)

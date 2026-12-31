@@ -13,6 +13,7 @@ A Jellyfin plugin that passes requests from [Seerr](https://github.com/seerr-tea
 - Checks open requests every day and downloads new episodes.
 - Shows a progress bar for the download in Jellyfin.
 - Opens captchas in a window inside Jellyfin, on a computer or a phone.
+- Finds episodes that are missing in the middle of a season and downloads them when you click.
 - Holds requests for more than 50 episodes until you approve them. You can change the limit.
 - Adds new episodes to Jellyfin right away and fetches their metadata.
 - Shows finished series as available instead of "Coming Soon" on the requests page of Jellyfin Enhanced.
@@ -97,6 +98,12 @@ The notice and the progress bar appear wherever Jellyfin shows its web interface
 
 Set `ANIWORLD_UBLOCK=1` in the downloader's `.env`, otherwise the first tap often just opens an ad. If you installed the downloader with pip, run `aniworld --setup-ublock` once first.
 
+### Missing episodes
+
+In the settings of the plugin, "Find gaps" lists episodes that are missing in the middle of a season, also for series nobody requested. This only looks at Jellyfin. "Download" then searches the site and fetches what is missing, the history shows how it goes.
+
+A file with two episodes can show up as a gap if its name does not say so. `S01E03-E04` is recognized.
+
 ### Troubleshooting
 
 #### Series not found or matched to the wrong one
@@ -155,6 +162,7 @@ Ein Jellyfin-Plugin, das Anfragen aus [Seerr](https://github.com/seerr-team/seer
 - Prüft offene Anfragen täglich und lädt neue Folgen nach.
 - Zeigt in Jellyfin einen Balken mit dem Stand des Downloads.
 - Öffnet Captchas in einem Fenster in Jellyfin, am PC und am Handy.
+- Findet Folgen, die mitten in einer Staffel fehlen, und lädt sie auf Klick.
 - Hält Anfragen mit mehr als 50 Folgen an, bis du sie genehmigst. Die Grenze lässt sich ändern.
 - Liest neue Folgen gleich in Jellyfin ein und holt die Metadaten.
 - Zeigt fertige Serien auf der Anfragen-Seite von Jellyfin Enhanced als verfügbar statt als „Demnächst“.
@@ -238,6 +246,12 @@ Fragt die Seite nach einem Captcha, bekommt der Anfragende in Jellyfin einen Hin
 Hinweis und Balken erscheinen überall, wo Jellyfin seine Weboberfläche zeigt, also im Browser und in den offiziellen Handy-Apps (getestet unter Android). Apps mit eigener Oberfläche, etwa auf dem Fernseher, zeigen sie nicht.
 
 Setze in der `.env` des Downloaders `ANIWORLD_UBLOCK=1`, sonst öffnet das erste Antippen oft nur Werbung. Hast du den Downloader mit pip installiert, führe vorher einmal `aniworld --setup-ublock` aus.
+
+### Fehlende Folgen
+
+In den Einstellungen des Plugins listet „Nach Lücken suchen“ Folgen auf, die mitten in einer Staffel fehlen, auch bei Serien, die nie angefragt wurden. Das sieht nur in Jellyfin nach. „Laden“ sucht dann auf der Seite und holt, was fehlt. Der Stand steht im Verlauf.
+
+Eine Datei mit zwei Folgen kann als Lücke erscheinen, wenn ihr Name das nicht verrät. `S01E03-E04` wird erkannt.
 
 ### Wenn etwas nicht klappt
 
