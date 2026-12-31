@@ -108,6 +108,13 @@
                     <div class="fieldDescription" data-de="Gilt für Staffeln, die es in der ersten Sprache nicht gibt.">Used for seasons that are not available in the first language.</div>
                 </div>
                 <div class="selectContainer">
+                    <select is="emby-select" data-key="DefaultAudio" label="Default audio track" data-de="Standardtonspur">
+                        <option value="New" data-de="Neue Tonspur (Sprache der Folgen)">New audio (language of the episodes)</option>
+                        <option value="Original" data-de="Originalton">Original audio</option>
+                    </select>
+                    <div class="fieldDescription" data-de="Gilt für Folgen, bei denen das Plugin eine fehlende Tonspur ergänzt. Diese Spur spielt Jellyfin danach von selbst.">Used for episodes where the plugin adds missing audio. Jellyfin then plays this track by default.</div>
+                </div>
+                <div class="selectContainer">
                     <select is="emby-select" data-key="Provider" label="Hoster">
                         <option>VOE</option>
                         <option>Vidmoly</option>
@@ -135,7 +142,7 @@
 
             <h2 class="sectionTitle" data-de="Fehlende Tonspur">Missing audio</h2>
             <p data-de="Findet Folgen, denen die oben eingestellte Sprache fehlt, und ergänzt den Ton in der vorhandenen Datei. Der Originalton bleibt erhalten, fest ins Bild eingebaute Untertitel bleiben sichtbar. Zuerst kommt eine Probefolge, der Rest erst nach deiner Genehmigung. Folgen ohne Sprachangabe in der Datei erscheinen hier nicht.">Finds episodes that lack the language set above and adds the audio to the existing file. The original audio stays, and so do subtitles that are part of the picture. A sample episode comes first, the rest only after your approval. Episodes whose file does not name a language are not listed here.</p>
-            <p data-de="Jellyfin spielt danach weiter den Originalton, bis jeder in seinem Profil unter „Wiedergabe“ die bevorzugte Audiosprache einstellt und „Standardtonspur unabhängig von der Sprache abspielen“ ausschaltet.">Afterwards Jellyfin keeps playing the original audio until everyone sets the preferred audio language in their profile under “Playback” and turns off “Play default audio track regardless of language”.</p>
+            <p data-de="Welche Tonspur Jellyfin danach von selbst spielt, legst du oben unter „Standardtonspur“ fest.">“Default audio track” above decides which track Jellyfin plays afterwards.</p>
             <button is="emby-button" type="button" class="raised abFindAudio"><span data-de="Nach fehlender Tonspur suchen">Find missing audio</span></button>
             <p class="abAudioResult"></p>
             <div class="abAudioList"></div>

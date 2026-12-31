@@ -38,6 +38,7 @@ public enum TextKey
     SeasonUnclear,
     WrongFolder,
     AudioCheck,
+    AudioCheckKeptDefault,
     AudioNotYet,
     AudioElsewhere,
     AudioOtherNames,
@@ -163,8 +164,11 @@ public static class UserTexts
             "The series is in “{0}”, but the downloader has no path with that name. Nothing is downloaded, so that nothing ends up in the wrong folder.",
             "Die Serie liegt in „{0}“, aber der Downloader hat keinen Pfad mit diesem Namen. Damit nichts im falschen Ordner landet, wird nichts geladen."),
         [TextKey.AudioCheck] = (
-            "{0} is ready as a sample. Please watch a moment of it and switch to the new audio track: If sound and picture match, “Approve” adds the audio to the other episodes. Without your approval they stay as they are.",
-            "{0} ist als Probe fertig. Sieh sie dir kurz an und schalte dabei auf die neue Tonspur um: Passen Ton und Bild zusammen, ergänzt „Genehmigen“ den Ton bei den übrigen Folgen. Ohne Genehmigung bleiben sie, wie sie sind."),
+            "{0} is ready as a sample. Please watch a moment of it with the new audio track: If sound and picture match, “Approve” adds the audio to the other episodes. Without your approval they stay as they are.",
+            "{0} ist als Probe fertig. Sieh sie dir kurz mit der neuen Tonspur an: Passen Ton und Bild zusammen, ergänzt „Genehmigen“ den Ton bei den übrigen Folgen. Ohne Genehmigung bleiben sie, wie sie sind."),
+        [TextKey.AudioCheckKeptDefault] = (
+            "{0} is ready as a sample, but the original audio is still the default. Jellyfin probably may not change files in this folder. Please watch a moment of it with the new audio track: If sound and picture match, “Approve” adds the audio to the other episodes.",
+            "{0} ist als Probe fertig, Standard ist aber weiter der Originalton. Vermutlich darf Jellyfin in diesem Ordner keine Dateien ändern. Sieh sie dir kurz mit der neuen Tonspur an: Passen Ton und Bild zusammen, ergänzt „Genehmigen“ den Ton bei den übrigen Folgen."),
         [TextKey.AudioNotYet] = (
             "{1} does not have 1 episode in {2} yet. It is checked again every week.|{1} does not have {0} episodes in {2} yet. They are checked again every week.",
             "1 Folge gibt es auf {1} noch nicht in {2}. Das wird jede Woche neu geprüft.|{0} Folgen gibt es auf {1} noch nicht in {2}. Das wird jede Woche neu geprüft."),

@@ -14,7 +14,7 @@ A Jellyfin plugin that passes requests from [Seerr](https://github.com/seerr-tea
 - Shows a progress bar for the download in Jellyfin.
 - Opens captchas in a window inside Jellyfin, on a computer or a phone.
 - Finds episodes that are missing in the middle of a season and downloads them when you click.
-- Finds episodes without German audio and adds it to the existing file, as soon as the site has it.
+- Finds episodes without German audio and adds it to the existing file, as soon as the site has it. You choose which track is the default.
 - Holds requests for more than 50 episodes until you approve them. You can change the limit.
 - Adds new episodes to Jellyfin right away and fetches their metadata.
 - Shows finished series as available instead of "Coming Soon" on the requests page of Jellyfin Enhanced.
@@ -111,7 +111,9 @@ A file with two episodes can show up as a gap if its name does not say so. `S01E
 
 The downloader puts the audio into the existing file. The original audio stays, so you can switch back if the new one is out of sync in an episode. Subtitles that are part of the picture stay visible. Because the file changes, Jellyfin lists these episodes under "Recently Added" again.
 
-Jellyfin keeps playing the original audio at first. To change that, set the preferred audio language in your Jellyfin profile under "Playback" and turn off "Play default audio track regardless of language". Every user does this for themselves.
+Afterwards the new audio is the default, so Jellyfin plays it on its own. If the original audio should stay the default, change "Default audio track" in the settings first. The plugin edits a few bytes at the start of the file for this, so Jellyfin needs write access to the folder.
+
+Anyone who prefers the other track sets the preferred audio language in their Jellyfin profile under "Playback" and turns off "Play default audio track regardless of language".
 
 This only works if the file and its folder are named the way the downloader would name them today. All others stay as they are, because the downloader would create second files. Episodes whose file does not name a language are not listed. What the site does not have yet is checked again every week.
 
@@ -174,7 +176,7 @@ Ein Jellyfin-Plugin, das Anfragen aus [Seerr](https://github.com/seerr-team/seer
 - Zeigt in Jellyfin einen Balken mit dem Stand des Downloads.
 - Öffnet Captchas in einem Fenster in Jellyfin, am PC und am Handy.
 - Findet Folgen, die mitten in einer Staffel fehlen, und lädt sie auf Klick.
-- Findet Folgen ohne deutsche Tonspur und ergänzt sie in der vorhandenen Datei, sobald es sie gibt.
+- Findet Folgen ohne deutsche Tonspur und ergänzt sie in der vorhandenen Datei, sobald es sie gibt. Welche Spur Standard ist, legst du fest.
 - Hält Anfragen mit mehr als 50 Folgen an, bis du sie genehmigst. Die Grenze lässt sich ändern.
 - Liest neue Folgen gleich in Jellyfin ein und holt die Metadaten.
 - Zeigt fertige Serien auf der Anfragen-Seite von Jellyfin Enhanced als verfügbar statt als „Demnächst“.
@@ -271,7 +273,9 @@ Eine Datei mit zwei Folgen kann als Lücke erscheinen, wenn ihr Name das nicht v
 
 Der Downloader fügt den Ton in die vorhandene Datei ein. Der Originalton bleibt, du kannst also zurückschalten, falls der neue bei einer Folge versetzt ist. Fest ins Bild eingebaute Untertitel bleiben sichtbar. Weil sich die Datei ändert, führt Jellyfin diese Folgen wieder unter „Kürzlich hinzugefügt“.
 
-Jellyfin spielt zunächst weiter den Originalton. Das änderst du in deinem Jellyfin-Profil unter „Wiedergabe“: Stell die bevorzugte Audiosprache ein und schalte „Standardtonspur unabhängig von der Sprache abspielen“ aus. Das macht jeder Nutzer für sich.
+Danach ist die neue Tonspur Standard, Jellyfin spielt sie also von selbst. Soll der Originalton Standard bleiben, stell das vorher in den Einstellungen unter „Standardtonspur“ um. Das Plugin ändert dafür ein paar Byte am Anfang der Datei, Jellyfin muss also in den Ordner schreiben dürfen.
+
+Wer lieber die andere Spur hört, stellt in seinem Jellyfin-Profil unter „Wiedergabe“ die bevorzugte Audiosprache ein und schaltet „Standardtonspur unabhängig von der Sprache abspielen“ aus.
 
 Es geht nur, wenn Datei und Ordner so heißen, wie der Downloader sie heute nennen würde. Alle anderen bleiben, wie sie sind, weil er sonst zweite Dateien anlegen würde. Folgen ohne Sprachangabe in der Datei erscheinen nicht in der Liste. Was es auf der Seite noch nicht gibt, wird jede Woche neu geprüft.
 

@@ -44,6 +44,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Ersatz für Staffeln, die es in der bevorzugten Sprache nicht gibt. Leer heißt kein Ersatz.</summary>
     public string FallbackLanguage { get; set; } = "German Sub";
 
+    /// <summary>Welche Tonspur Standard ist, nachdem eine fehlende ergänzt wurde: "New" oder "Original".</summary>
+    public string DefaultAudio { get; set; } = "New";
+
     public string Provider { get; set; } = "VOE";
 
     public int PollSeconds { get; set; } = 30;

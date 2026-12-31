@@ -8,7 +8,7 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 
 /// <summary>Fragt Seerr regelmäßig nach offenen Anfragen, gibt sie weiter und verfolgt die Downloads.</summary>
 public class SyncService(
-    SeerrClient seerr, AniworldClient aniworld, RequestForwarder forwarder, RequestStore store, LibraryRefresher refresher, ILogger<SyncService> logger) : BackgroundService
+    SeerrClient seerr, AniworldClient aniworld, RequestForwarder forwarder, RequestStore store, LibraryRefresher refresher, AudioFinisher finisher, ILogger<SyncService> logger) : BackgroundService
 {
     // Für eine Abfrage der Seite sind nur zwei Minuten Zeit, deshalb zählt bei laufenden Aufträgen jede Sekunde
     private const int SecondsWhileLoading = 10;
@@ -74,7 +74,7 @@ public class SyncService(
         }
 
         // Wer die Probe einer Serie schon genehmigt hat, braucht keine neue
-        var audio = known?.Audio is { Confirmed: true } confirmed && confirmed.Language == language ? confirmed : new AudioJob(language);
+        var audio = new AudioJob(language, known?.Audio is { Confirmed: true } before && before.Language == language);
         return Add(series.TmdbId, series.Title, series.Files.Keys.GroupBy(f => f.Season, f => f.Episode).ToDictionary(g => g.Key, g => g.Order().ToList()), audio, userId);
     }
 
@@ -219,7 +219,7 @@ public class SyncService(
             foreach (var entry in store.GetAll().Where(e => e.Gaps is not null && e.State != ForwardState.Approval && IsDue(e, false, config)))
             {
                 var tmdbId = ForwardEntry.TmdbIdOf(entry.RequestId);
-                var result = await ProcessAsync(entry, tmdbId, true, new Order(tmdbId, new HashSet<int>(), false, entry.Gaps, entry.Audio), cancellationToken).ConfigureAwait(false);
+                var result = await ProcessAsync(entry, tmdbId, true, new Order(tmdbId, new HashSet<int>(), false, entry.Gaps), cancellationToken).ConfigureAwait(false);
                 if (result.Attempts > 0)
                 {
                     break;
@@ -302,10 +302,16 @@ public class SyncService(
             var updated = stopped.Exists(j => entry.Jobs!.Contains(j.Id))
                 ? DownloadTracker.Stopped(entry, stopped, DateTime.UtcNow)
                 : DownloadTracker.Update(entry, queue.Items, DateTime.UtcNow);
-            if (updated is { Audio: not null, State: ForwardState.Done, Jobs: null })
+            if (updated.Audio is not null)
             {
-                // Probe prüfen oder nachsehen, ob noch etwas offen ist
-                updated = updated with { NextAttempt = DateTime.UtcNow };
+                // Noch vor dem Einlesen, damit Jellyfin gleich die richtige Standardspur sieht
+                var jobs = queue.Items.Where(i => updated.Jobs?.Contains(i.Id) == true);
+                updated = finisher.Finish(updated, updated.Jobs is null ? null : jobs.SelectMany(i => i.IsActive ? i.EpisodeUrls.Take(i.CurrentEpisode) : i.EpisodeUrls));
+                if (updated is { State: ForwardState.Done, Jobs: null })
+                {
+                    // Probe prüfen oder nachsehen, ob noch etwas offen ist
+                    updated = updated with { NextAttempt = DateTime.UtcNow };
+                }
             }
 
             if (updated != entry)
@@ -381,7 +387,10 @@ public class SyncService(
         if (!store.Replace(working, entry) && store.Get(entry.RequestId) is { } changed)
         {
             // Währenddessen kam „Erneut“ oder ein Link dazu: das gilt weiter, nur das schon Erledigte wird ergänzt
-            store.Save(changed with { Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs, OwnJobs = entry.OwnJobs, Target = entry.Target });
+            store.Save(changed with
+            {
+                Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs, OwnJobs = entry.OwnJobs, Target = entry.Target, Audio = entry.Audio
+            });
         }
 
         return entry;

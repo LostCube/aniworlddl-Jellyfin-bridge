@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Jellyfin.Plugin.AniworldBridge.Clients;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AniworldBridge.Services;
@@ -48,12 +49,18 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
     public static readonly SeasonProgress Empty = new(null, [], []);
 }
 
+/// <summary>Eine Datei, die eine Tonspur bekommen soll.</summary>
+/// <param name="Path">Pfad in Jellyfin.</param>
+/// <param name="IsDone">Ob die Tonspur in der Datei ist.</param>
+/// <param name="KeptDefault">Ob sie Standard werden sollte, sich das aber nicht eintragen ließ.</param>
+public record AudioFile(string Path, bool IsDone = false, bool KeptDefault = false);
+
 /// <summary>Nachladen einer Tonspur. Zuerst kommt eine Probefolge, der Rest nach einer Bestätigung.</summary>
 /// <param name="Language">Sprache, wie der Downloader sie nennt.</param>
-/// <param name="File">Datei der Probefolge.</param>
-/// <param name="Written">Änderungszeit dieser Datei vor der Übergabe. Ist es danach eine andere, hat der Downloader die Datei gefunden und ergänzt.</param>
 /// <param name="Confirmed">Ob jemand die Probefolge für gut befunden hat.</param>
-public record AudioJob(string Language, string? File = null, DateTime? Written = null, bool Confirmed = false);
+/// <param name="Sample">Adresse der Probefolge.</param>
+/// <param name="Files">Die übergebenen Folgen nach ihrer Adresse.</param>
+public record AudioJob(string Language, bool Confirmed = false, string? Sample = null, Dictionary<string, AudioFile>? Files = null);
 
 /// <summary>Bearbeitungsstand einer Anfrage aus Seerr.</summary>
 /// <param name="RequestId">Nummer in Seerr.</param>
@@ -126,6 +133,15 @@ public record ForwardEntry(
     /// <returns>Ob der Eintrag noch offen ist.</returns>
     public bool IsOpenFor(string language) =>
         Audio?.Language == language && (Jobs is not null || NextAttempt is not null || State == ForwardState.Approval);
+
+    /// <summary>Ob der Downloader eine Folge schon als geladen gemeldet hat.</summary>
+    /// <param name="episodeUrl">Adresse der Folge.</param>
+    /// <returns>Ob sie geladen wurde.</returns>
+    public bool HasLoaded(string episodeUrl)
+    {
+        var key = EpisodeKey.Parse(episodeUrl);
+        return Seasons?.GetValueOrDefault(key.Season)?.Present.Contains(key.Index) == true;
+    }
 
     /// <summary>Merkt sich die Zeit, wenn der Eintrag gerade fertig geworden ist.</summary>
     /// <param name="before">Der Stand davor.</param>

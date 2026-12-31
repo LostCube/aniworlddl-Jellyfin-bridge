@@ -83,7 +83,7 @@ public partial class LibraryLookup(ILibraryManager libraryManager)
             .. candidates.Values
                 .Where(e => e.ParentIndexNumber > 0 && e.IndexNumber > 0 && e.IndexNumberEnd is null && !string.IsNullOrEmpty(e.Path) && series.ContainsKey(e.SeriesId))
                 .Where(e => e.GetMediaStreams().Where(s => s.Type == MediaStreamType.Audio).ToList() is { Count: > 0 } audio
-                    && audio.TrueForAll(s => s.Language is { Length: 3 } known && known != "und" && !codes.Contains(known)))
+                    && audio.TrueForAll(s => s.Language is { Length: 3 } known and not ("und" or "mul" or "mis") && !codes.Contains(known)))
                 .GroupBy(e => int.TryParse(series[e.SeriesId].GetProviderId(MetadataProvider.Tmdb), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0)
                 .Where(g => g.Key > 0)
                 .Select(g => new SeriesAudio(

@@ -56,31 +56,35 @@ public class AudioTests
     [Fact]
     public void Auftrag_UeberstehtDasSpeichern()
     {
-        // Die Änderungszeit der Probe wird später auf den Tick genau verglichen
-        var entry = Entry(ForwardState.Done) with { Audio = new AudioJob("German Dub", "/x/a.mkv", new DateTime(638_712_345_678_901_234, DateTimeKind.Utc), true) };
-        Assert.Equal(entry, JsonSerializer.Deserialize<ForwardEntry>(JsonSerializer.Serialize(entry)));
+        var entry = Entry(ForwardState.Done) with { Audio = new AudioJob("German Dub", true, "https://x/staffel-1/episode-1", new() { ["https://x/staffel-1/episode-1"] = new AudioFile("/x/a.mkv", true, true) }) };
+        var json = JsonSerializer.Serialize(entry);
+        var read = JsonSerializer.Deserialize<ForwardEntry>(json)!;
+        Assert.Equal(json, JsonSerializer.Serialize(read));
+        Assert.Equal(new AudioFile("/x/a.mkv", true, true), read.Audio!.Files!.Values.Single());
     }
 
     [Fact]
-    public void ProbeGiltErstAlsErgaenzt_WennDieDateiNeuGeschriebenIst()
+    public void EintragAusFassung130_LaesstSichLesen()
     {
-        var file = Path.GetTempFileName();
-        try
-        {
-            var before = new DateTime(2026, 12, 1, 20, 15, 30, DateTimeKind.Utc);
-            File.SetLastWriteTimeUtc(file, before);
-            Assert.False(RequestForwarder.IsRewritten(file, before));
-            Assert.False(RequestForwarder.IsRewritten(file, before.AddSeconds(1.9)));
-            Assert.False(RequestForwarder.IsRewritten(file, null));
-            File.SetLastWriteTimeUtc(file, before.AddMinutes(5));
-            Assert.True(RequestForwarder.IsRewritten(file, before));
-        }
-        finally
-        {
-            File.Delete(file);
-        }
+        var read = JsonSerializer.Deserialize<AudioJob>("""{"Language":"German Dub","File":"/x/a.mkv","Written":"2026-12-31T17:00:00Z","Confirmed":true}""")!;
+        Assert.Equal(new AudioJob("German Dub", true), read);
+    }
 
-        Assert.False(RequestForwarder.IsRewritten(file, DateTime.UnixEpoch));
+    [Fact]
+    public void ObDieProbeGeladenWurde_BleibtAuchNachEinerStoerungBekannt()
+    {
+        const string Sample = "https://aniworld.to/anime/stream/test/staffel-2/episode-7";
+        var sent = Entry(ForwardState.Sent) with { Jobs = [3], Seasons = new() { [2] = new SeasonProgress("German Dub", [], [7]) } };
+        Assert.False(sent.HasLoaded(Sample));
+
+        var done = DownloadTracker.Update(sent, [new AwQueueItem(3, "completed", 1, 1, $"[\"{Sample}\"]", "[]", null)], DateTime.UtcNow);
+        Assert.True(done.HasLoaded(Sample));
+        Assert.True(done.With(ForwardState.Error, UserText.Of(TextKey.NoSeasons, "AniWorld")).HasLoaded(Sample));
+        Assert.False(done.HasLoaded("https://aniworld.to/anime/stream/test/staffel-1/episode-7"));
+        Assert.False(Entry(ForwardState.Waiting).HasLoaded(Sample));
+
+        var cancelled = DownloadTracker.Update(sent, [new AwQueueItem(3, "cancelled", 1, 0, $"[\"{Sample}\"]", "[]", null)], DateTime.UtcNow);
+        Assert.False(cancelled.HasLoaded(Sample));
     }
 
     [Fact]

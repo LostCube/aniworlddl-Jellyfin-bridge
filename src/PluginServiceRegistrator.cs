@@ -16,6 +16,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<AniworldClient>();
         serviceCollection.AddSingleton<LibraryLookup>();
         serviceCollection.AddSingleton<LibraryRefresher>();
+        serviceCollection.AddSingleton<AudioFinisher>();
         serviceCollection.AddSingleton<SeriesFinder>();
         serviceCollection.AddSingleton<RequestStore>();
         serviceCollection.AddSingleton<RequestForwarder>();
