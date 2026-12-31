@@ -35,7 +35,7 @@ Getestet mit Jellyfin 12.4, Seerr 3.5.2 und AniWorld-Downloader 5.8.5.
 
 | Jellyfin läuft als | Plugin-Ordner |
 |---|---|
-| Docker, Unraid | `plugins` in dem Ordner, der im Container unter `/config` eingebunden ist |
+| Docker | `plugins` in dem Ordner, der im Container unter `/config` eingebunden ist |
 | Linux-Paket | `/var/lib/jellyfin/plugins` |
 | Windows | `C:\ProgramData\Jellyfin\Server\plugins` |
 
