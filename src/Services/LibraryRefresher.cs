@@ -65,14 +65,14 @@ public class LibraryRefresher(ILibraryManager libraryManager, LibraryLookup libr
             if (items.Count == 0 && locations.Count > 0)
             {
                 // Für eine bisher leere Bibliothek gibt es noch nicht einmal diesen Eintrag
-                logger.LogInformation("Neue Folgen: Alle Bibliotheken werden eingelesen");
+                logger.LogInformation("New episodes: Scanning all libraries");
                 libraryManager.QueueLibraryScan();
             }
         }
 
         foreach (var item in items)
         {
-            logger.LogInformation("Neue Folgen: {Name} wird eingelesen", item.Name);
+            logger.LogInformation("New episodes: Scanning {Name}", item.Name);
             item.ChangedExternally();
         }
     }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Jellyfin.Plugin.AniworldBridge.Services;
 using MediaBrowser.Common.Net;
 
 namespace Jellyfin.Plugin.AniworldBridge.Clients;
@@ -22,9 +23,9 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
         try
         {
             using var json = JsonDocument.Parse(body);
-            return json.RootElement.ValueKind == JsonValueKind.Object ? Shorten(Text("error") ?? Text("message")) : null;
+            return json.RootElement.ValueKind == JsonValueKind.Object ? Shorten(Read("error") ?? Read("message")) : null;
 
-            string? Text(string name) =>
+            string? Read(string name) =>
                 json.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
 
             static string? Shorten(string? text)
@@ -45,7 +46,7 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
         {
             await ThrowOnErrorAsync(response, token).ConfigureAwait(false);
             return await response.Content.ReadFromJsonAsync<T>(options, token).ConfigureAwait(false)
-                ?? throw new ServiceException($"{serviceName} hat eine leere Antwort geschickt.");
+                ?? throw new ServiceException(UserText.Of(TextKey.EmptyAnswer, serviceName));
         }, cancellationToken);
 
     /// <summary>Holt eine Datei, null wenn es sie gerade nicht gibt.</summary>
@@ -68,9 +69,10 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
     {
         if (!response.IsSuccessStatusCode)
         {
-            var hint = (int)response.StatusCode is 401 or 403 ? " (API-Key falsch oder ohne Berechtigung?)" : string.Empty;
             var reason = GetReason(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
-            throw new ServiceException($"{serviceName} antwortet mit HTTP {(int)response.StatusCode}{hint}{(reason is null ? string.Empty : $": {reason}")}");
+            var status = (int)response.StatusCode;
+            throw new ServiceException(UserText.Of(
+                status is 401 or 403 ? TextKey.HttpForbidden : TextKey.HttpError, serviceName, status, reason is null ? string.Empty : $": {reason}"));
         }
     }
 
@@ -81,7 +83,7 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
         if (!Uri.TryCreate(baseUrl.TrimEnd('/') + path, UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            throw new ServiceException($"{serviceName}: Die Adresse muss mit http:// oder https:// beginnen.");
+            throw new ServiceException(UserText.Of(TextKey.BadAddress, serviceName));
         }
 
         using var request = new HttpRequestMessage(method, uri);
@@ -103,24 +105,22 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
         }
         catch (HttpRequestException ex)
         {
-            throw new ServiceException($"{serviceName} ist nicht erreichbar: {ex.Message}", ex);
+            throw new ServiceException(UserText.Of(TextKey.Unreachable, serviceName, ex.Message), ex);
         }
         catch (JsonException ex)
         {
-            throw new ServiceException($"{serviceName} hat keine gültige JSON-Antwort geschickt. Stimmt die Adresse?", ex);
+            throw new ServiceException(UserText.Of(TextKey.NoJson, serviceName), ex);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new ServiceException($"{serviceName} hat nicht rechtzeitig geantwortet.", ex);
+            throw new ServiceException(UserText.Of(TextKey.TimedOut, serviceName), ex);
         }
     }
 }
 
 /// <summary>Vorübergehendes Problem mit einem der Dienste, wird später erneut versucht.</summary>
-public class ServiceException : Exception
+public class ServiceException(UserText text, Exception? inner = null) : Exception(text.In(UserTexts.English), inner)
 {
-    public ServiceException(string message, Exception? inner = null)
-        : base(message, inner)
-    {
-    }
+    /// <summary>Gets die Erklärung, die sich in jeder Sprache zeigen lässt.</summary>
+    public UserText Text { get; } = text;
 }

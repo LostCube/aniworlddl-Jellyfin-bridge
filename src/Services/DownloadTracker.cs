@@ -5,7 +5,9 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 /// <summary>Fortschritt eines laufenden Downloads.</summary>
 /// <param name="Percent">Prozent über alle Folgen, einschließlich der angefangenen.</param>
 /// <param name="Loaded">Folgen, die schon da sind.</param>
-public record DownloadProgress(int Percent, int Loaded);
+/// <param name="Done">Folgen, mit denen der Downloader durch ist, auch gescheiterte.</param>
+/// <param name="Total">Alle Folgen der Aufträge.</param>
+public record DownloadProgress(int Percent, int Loaded, int Done, int Total);
 
 /// <summary>Überträgt den Stand der Aufträge im Downloader in den Verlauf.</summary>
 public static class DownloadTracker
@@ -28,7 +30,11 @@ public static class DownloadTracker
 
         var file = queue.FfmpegProgress is { Active: true } progress ? Math.Clamp(progress.Percent / 100, 0, 1) : 0;
         var done = jobs.Sum(j => j.IsActive ? j.CurrentEpisode + (j.Status == "running" ? file : 0) : j.TotalEpisodes);
-        return new DownloadProgress((int)Math.Clamp(done / total * 100, 0, 100), jobs.Sum(j => j.EpisodeUrls.Take(j.CurrentEpisode).Except(j.FailedUrls).Count()));
+        return new DownloadProgress(
+            (int)Math.Clamp(done / total * 100, 0, 100),
+            jobs.Sum(j => j.EpisodeUrls.Take(j.CurrentEpisode).Except(j.FailedUrls).Count()),
+            CountDone(jobs),
+            total);
     }
 
     /// <summary>Berechnet den neuen Stand einer Anfrage mit laufenden Aufträgen.</summary>
@@ -49,11 +55,10 @@ public static class DownloadTracker
         var total = jobs.Sum(j => j.TotalEpisodes);
         if (jobs.Any(j => j.IsActive))
         {
-            var done = jobs.Sum(j => j.IsActive ? j.CurrentEpisode : j.TotalEpisodes);
             return jobs.Find(j => j.IsActive && !string.IsNullOrEmpty(j.CaptchaUrl)) is { } asking
-                ? entry with { State = ForwardState.Captcha, Message = $"{Site(entry)} will wissen, ob ein Mensch davor sitzt. Bitte jetzt mit „Captcha lösen“ bestätigen.", CaptchaJob = asking.Id }
+                ? entry.With(ForwardState.Captcha, UserText.Of(TextKey.Asking, Site(entry))) with { CaptchaJob = asking.Id }
                 : jobs.Any(j => j.Status == "running")
-                    ? entry with { State = ForwardState.Downloading, Message = $"{done} von {total} Folgen fertig.", CaptchaJob = null }
+                    ? entry.With(ForwardState.Downloading, UserText.Of(TextKey.Loading, CountDone(jobs), total)) with { CaptchaJob = null }
                     : entry with { CaptchaJob = null };
         }
 
@@ -70,24 +75,24 @@ public static class DownloadTracker
 
         if (failed.Count > 0)
         {
-            return entry with { State = ForwardState.Error, Message = $"{failed.Count} von {total} Folgen fehlgeschlagen, Details stehen im Downloader.", NextAttempt = now + RetryFailed };
+            return entry.With(ForwardState.Error, UserText.Of(TextKey.SomeFailed, failed.Count, total)) with { NextAttempt = now + RetryFailed };
         }
 
         if (loaded.Count < total)
         {
-            return entry with { State = ForwardState.Cancelled, Message = $"Im Downloader abgebrochen, {loaded.Count} von {total} Folgen sind da. „Erneut“ lädt den Rest." };
+            return entry.With(ForwardState.Cancelled, UserText.Of(TextKey.CancelledInDownloader, loaded.Count, total));
         }
 
-        var message = total == 1 ? "1 Folge geladen." : $"{total} Folgen geladen.";
+        var finishedEntry = entry.With(ForwardState.Done, UserText.Of(TextKey.Loaded, total));
         if (isMissingJob)
         {
             // Ein weiterer Auftrag wurde aus der Warteschlange gelöscht: gleich nachsehen, was davon angekommen ist
-            return entry with { State = ForwardState.Done, Message = message, NextAttempt = now };
+            return finishedEntry with { NextAttempt = now };
         }
 
         return entry.MoreExpected
-            ? entry with { State = ForwardState.Done, Message = message + " Neue kommen automatisch nach." }
-            : entry with { State = ForwardState.Done, Message = message, NextAttempt = null };
+            ? entry.With(ForwardState.Done, UserText.Of(TextKey.LoadedMoreToCome, total))
+            : finishedEntry with { NextAttempt = null };
     }
 
     /// <summary>Berechnet den Stand, nachdem Aufträge angehalten wurden, die an der Abfrage der Seite hängen.</summary>
@@ -115,14 +120,12 @@ public static class DownloadTracker
     /// Ohne Mensch geht es nicht weiter. Einmal am Tag gibt es trotzdem einen neuen Versuch,
     /// denn die Seite fragt nicht immer.
     /// </summary>
-    private static ForwardEntry NeedsHuman(ForwardEntry entry, int episodes, DateTime nextAttempt) => entry with
-    {
-        State = ForwardState.Captcha,
-        Message = $"{Site(entry)} verlangt eine Bestätigung von Hand, {(episodes == 1 ? "1 Folge wartet" : $"{episodes} Folgen warten")} darauf. Klick auf „Captcha lösen“, wenn du gerade Zeit hast.",
-        NextAttempt = nextAttempt
-    };
+    private static ForwardEntry NeedsHuman(ForwardEntry entry, int episodes, DateTime nextAttempt) =>
+        entry.With(ForwardState.Captcha, UserText.Of(TextKey.NeedsHuman, episodes, Site(entry))) with { NextAttempt = nextAttempt };
 
-    private static string Site(ForwardEntry entry) => SeriesLink.Parse(entry.SeriesUrl)?.Source.Name ?? "Die Seite";
+    private static string Site(ForwardEntry entry) => SeriesLink.Parse(entry.SeriesUrl)?.Source.Name ?? "AniWorld/SerienStream";
+
+    private static int CountDone(IEnumerable<AwQueueItem> jobs) => jobs.Sum(j => j.IsActive ? j.CurrentEpisode : j.TotalEpisodes);
 
     /// <summary>Hält je Staffel fest, was angekommen ist, was wie oft fehlgeschlagen ist und was noch einmal übergeben werden soll.</summary>
     private static Dictionary<int, SeasonProgress> Record(

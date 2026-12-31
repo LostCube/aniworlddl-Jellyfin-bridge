@@ -42,8 +42,8 @@ public class SeerrClient(IHttpClientFactory httpClientFactory)
     public Task<SeerrTv> GetTvAsync(int tmdbId, string language, CancellationToken cancellationToken) =>
         SendAsync<SeerrTv>(HttpMethod.Get, $"/api/v1/tv/{tmdbId}?language={language}", null, cancellationToken);
 
-    public Task<SeerrMovie> GetMovieAsync(int tmdbId, CancellationToken cancellationToken) =>
-        SendAsync<SeerrMovie>(HttpMethod.Get, $"/api/v1/movie/{tmdbId}?language=de", null, cancellationToken);
+    public Task<SeerrMovie> GetMovieAsync(int tmdbId, string language, CancellationToken cancellationToken) =>
+        SendAsync<SeerrMovie>(HttpMethod.Get, $"/api/v1/movie/{tmdbId}?language={language}", null, cancellationToken);
 
     public Task ApproveAsync(int requestId, CancellationToken cancellationToken) =>
         SendAsync<JsonElement>(HttpMethod.Post, $"/api/v1/request/{requestId}/approve", null, cancellationToken);

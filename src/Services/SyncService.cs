@@ -14,9 +14,10 @@ public class SyncService(
     private const int SecondsWhileLoading = 10;
     private const int SecondsAfterError = 60;
     private readonly SemaphoreSlim _wake = new(0, 1);
+    private Exception? _lastError;
 
-    /// <summary>Gets die letzte Störung, null wenn alles läuft.</summary>
-    public string? LastError { get; private set; }
+    /// <summary>Gets die letzte Störung in der eingestellten Sprache, null wenn alles läuft.</summary>
+    public string? LastError => _lastError is { } error ? UserTexts.Explain(error) : null;
 
     /// <summary>Gets den Zeitpunkt des letzten erfolgreichen Abrufs.</summary>
     public DateTime? LastSync { get; private set; }
@@ -47,7 +48,7 @@ public class SyncService(
             return false;
         }
 
-        store.Save(change(entry) with { State = ForwardState.Waiting, Message = "Wird erneut versucht …", NextAttempt = DateTime.UtcNow, Attempts = 0 });
+        store.Save(change(entry).With(ForwardState.Waiting, UserText.Of(TextKey.Retrying)) with { NextAttempt = DateTime.UtcNow, Attempts = 0 });
         Wake();
         return true;
     }
@@ -152,7 +153,7 @@ public class SyncService(
                 {
                     if (entry.State == ForwardState.Waiting)
                     {
-                        store.Save(entry with { State = ForwardState.Approval, Message = "Wartet auf deine Genehmigung.", Needed = null, NextAttempt = null, Updated = DateTime.UtcNow });
+                        store.Save(entry.With(ForwardState.Approval, UserText.Of(TextKey.WaitsForApproval)) with { Needed = null, NextAttempt = null, Updated = DateTime.UtcNow });
                     }
 
                     continue;
@@ -171,7 +172,7 @@ public class SyncService(
                 }
             }
 
-            LastError = null;
+            _lastError = null;
             LastSync = DateTime.UtcNow;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -183,12 +184,12 @@ public class SyncService(
     private void Report(Exception ex)
     {
         // Dieselbe Störung nur einmal melden, nicht alle 30 Sekunden
-        if (LastError != ex.Message)
+        if (_lastError?.Message != ex.Message)
         {
-            logger.LogError(ex, "Durchlauf fehlgeschlagen");
+            logger.LogError(ex, "Sync failed");
         }
 
-        LastError = ex.Message;
+        _lastError = ex;
     }
 
     /// <summary>Beim allerersten Durchlauf soll nicht der ganze Altbestand heruntergeladen werden.</summary>
@@ -197,7 +198,7 @@ public class SyncService(
         var existing = new List<ForwardEntry>();
         foreach (var request in requests)
         {
-            var entry = NewEntry(request) with { State = ForwardState.Ignored, Message = "Bestand schon vor der Einrichtung des Plugins. „Erneut“ holt sie nach." };
+            var entry = NewEntry(request).With(ForwardState.Ignored, UserText.Of(TextKey.BeforeSetup));
             try
             {
                 entry = entry with { Title = (await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false)).Title };
@@ -232,13 +233,13 @@ public class SyncService(
             try
             {
                 await aniworld.StopAsync(job.Id, cancellationToken).ConfigureAwait(false);
-                logger.LogWarning("Auftrag {QueueId} angehalten, weil niemand die Abfrage der Seite beantwortet", job.Id);
+                logger.LogWarning("Stopped job {QueueId} because nobody answers the captcha", job.Id);
                 stopped.Add(job);
             }
             catch (ServiceException ex)
             {
                 // Vielleicht ist er gerade von selbst fertig geworden, der nächste Durchlauf sieht es
-                logger.LogWarning(ex, "Auftrag {QueueId} ließ sich nicht anhalten", job.Id);
+                logger.LogWarning(ex, "Could not stop job {QueueId}", job.Id);
             }
         }
 
@@ -267,7 +268,7 @@ public class SyncService(
         if (closed.Count > 0)
         {
             store.Save(closed.Select(e => IsUnfinished(e)
-                ? e with { State = ForwardState.Ignored, Message = "In Seerr nicht mehr offen.", NextAttempt = null }
+                ? e.With(ForwardState.Ignored, UserText.Of(TextKey.Closed)) with { NextAttempt = null }
                 : e with { NextAttempt = null }));
         }
 
@@ -284,14 +285,14 @@ public class SyncService(
         catch (ServiceException ex)
         {
             // Der Download läuft trotzdem, beim nächsten Nachsehen kommt ein neuer Versuch
-            logger.LogWarning(ex, "Anfrage {Id} ließ sich in Seerr nicht genehmigen", request.Id);
+            logger.LogWarning(ex, "Could not approve request {Id} in Seerr", request.Id);
         }
     }
 
     private async Task<ForwardEntry> ProcessAsync(SeerrRequest request, ForwardEntry entry, CancellationToken cancellationToken)
     {
         // Ein fälliger NextAttempt bleibt stehen, damit es nach einem Absturz mittendrin hier weitergeht
-        var working = entry with { State = ForwardState.Waiting, Message = "Wird gerade bearbeitet …", NextAttempt = DateTime.UtcNow, Updated = DateTime.UtcNow };
+        var working = entry.With(ForwardState.Waiting, UserText.Of(TextKey.Working)) with { NextAttempt = DateTime.UtcNow, Updated = DateTime.UtcNow };
         store.Save(working);
         try
         {
@@ -300,15 +301,18 @@ public class SyncService(
             entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0 };
             // Braucht „Erneut“ erst eine Genehmigung, gilt es danach weiter
             entry = entry with { Manual = entry.Manual && entry.State == ForwardState.Approval };
-            logger.LogInformation("Anfrage {Id} ({Title}): {Message}", request.Id, entry.Title, entry.Message);
+            logger.LogInformation("Request {Id} ({Title}): {Message}", request.Id, entry.Title, entry.Message);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             // Wartezeit verdoppelt sich: 1, 2, 4 ... höchstens 60 Minuten
             var attempts = entry.Attempts + 1;
             var delay = TimeSpan.FromMinutes(Math.Min(60, Math.Pow(2, Math.Min(attempts, 7) - 1)));
-            logger.LogWarning(ex, "Anfrage {Id} fehlgeschlagen, neuer Versuch in {Delay}", request.Id, delay);
-            entry = entry with { State = ForwardState.Error, Message = ex.Message, NextAttempt = DateTime.UtcNow + delay, Attempts = attempts };
+            logger.LogWarning(ex, "Request {Id} failed, trying again in {Delay}", request.Id, delay);
+            entry = ex is ServiceException known
+                ? entry.With(ForwardState.Error, known.Text)
+                : entry with { State = ForwardState.Error, Text = null, Message = ex.Message };
+            entry = entry with { NextAttempt = DateTime.UtcNow + delay, Attempts = attempts };
         }
 
         entry = entry with { Updated = DateTime.UtcNow };

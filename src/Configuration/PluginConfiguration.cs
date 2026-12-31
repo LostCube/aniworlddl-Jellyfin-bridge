@@ -4,6 +4,9 @@ namespace Jellyfin.Plugin.AniworldBridge.Configuration;
 
 public class PluginConfiguration : BasePluginConfiguration
 {
+    /// <summary>Sprache der Einstellungsseite, des Verlaufs und aller Hinweise: "en" oder "de".</summary>
+    public string DisplayLanguage { get; set; } = "en";
+
     public bool Enabled { get; set; } = true;
 
     public string SeerrUrl { get; set; } = string.Empty;
@@ -28,6 +31,9 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>In der Weboberfläche zeigen, wie weit die eigenen Downloads sind.</summary>
     public bool ShowProgress { get; set; } = true;
+
+    /// <summary>Fertig geladene Serien auf der Anfragen-Seite von Jellyfin Enhanced als verfügbar zeigen statt als „Demnächst“.</summary>
+    public bool FinishedIsAvailable { get; set; } = true;
 
     /// <summary>Alle Nutzer dürfen jede Abfrage beantworten, nicht nur wer angefragt hat.</summary>
     public bool CaptchaForEveryone { get; set; }

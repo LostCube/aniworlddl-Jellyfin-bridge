@@ -18,7 +18,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public override string Name => "aniworlddl-Jellyfin-bridge";
 
-    public override string Description => "Gibt Serien- und Anime-Anfragen aus Seerr automatisch an den AniWorld-Downloader weiter.";
+    public override string Description => "Automatically passes series and anime requests from Seerr on to AniWorld-Downloader. Users see the progress in Jellyfin and solve captchas there themselves.";
 
     public override Guid Id => new("6f0b7c1e-3d5a-4b7e-9a52-1c8e4f7d2a90");
 

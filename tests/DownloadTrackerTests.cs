@@ -39,6 +39,15 @@ public class DownloadTrackerTests
         new(1, Now, "Test", null, ForwardState.Sent, "übergeben", Now, Tomorrow, Jobs: [.. jobs], MoreExpected: moreExpected);
 
     [Fact]
+    public void Laedt_OhneNeueFolge_GiltNichtAlsGeaendert()
+    {
+        // Sonst würde der Verlauf alle zehn Sekunden neu gespeichert
+        var entry = DownloadTracker.Update(Entry(false, 7), [Job(7, "running", 5, 2)], Now);
+        Assert.Equal(entry, DownloadTracker.Update(entry, [Job(7, "running", 5, 2)], Now));
+        Assert.NotEqual(entry, DownloadTracker.Update(entry, [Job(7, "running", 5, 3)], Now));
+    }
+
+    [Fact]
     public void WartetNoch_BleibtUnveraendert()
     {
         var entry = Entry(false, 7);
@@ -49,7 +58,7 @@ public class DownloadTrackerTests
     public void Laedt_ZeigtFortschrittUeberAlleAuftraege()
     {
         var entry = DownloadTracker.Update(Entry(false, 7, 8), [Job(7, "completed", 10, 10), Job(8, "running", 5, 2)], Now);
-        Assert.Equal((ForwardState.Downloading, "12 von 15 Folgen fertig."), (entry.State, entry.Message));
+        Assert.Equal((ForwardState.Downloading, "12 of 15 episodes done."), (entry.State, entry.Message));
         Assert.NotNull(entry.Jobs);
     }
 
@@ -85,7 +94,7 @@ public class DownloadTrackerTests
     public void Fehlgeschlagen_OhneFehlerliste_GiltNichtAlsFertig()
     {
         var entry = DownloadTracker.Update(Entry(false, 7), [Job(7, "failed", 3)], Now);
-        Assert.Equal((ForwardState.Error, "3 von 3 Folgen fehlgeschlagen, Details stehen im Downloader."), (entry.State, entry.Message));
+        Assert.Equal((ForwardState.Error, "3 of 3 episodes failed, the downloader has the details."), (entry.State, entry.Message));
         Assert.False(entry.Seasons![1].Present.Count > 0);
     }
 
@@ -119,7 +128,7 @@ public class DownloadTrackerTests
     {
         var entry = DownloadTracker.Stopped(Sent(5, 7), [Asked(7, "running", 5, 3, [2, 3])], Now);
         Assert.Equal((ForwardState.Captcha, Tomorrow), (entry.State, entry.NextAttempt!.Value));
-        Assert.Equal("SerienStream verlangt eine Bestätigung von Hand, 4 Folgen warten darauf. Klick auf „Captcha lösen“, wenn du gerade Zeit hast.", entry.Message);
+        Assert.Equal("SerienStream wants a confirmation by hand, 4 episodes are waiting for it. Click “Solve captcha” when you have a moment.", entry.Message);
         Assert.Null(entry.Jobs);
         Assert.Equal([1], entry.Seasons![1].Present);
         Assert.Equal([1], entry.Seasons![1].Sent);
@@ -140,7 +149,7 @@ public class DownloadTrackerTests
     {
         var entry = DownloadTracker.Update(Sent(1, 7), [Asked(7, "failed", 1, 1, [1], waiting: false)], Now);
         Assert.Equal((ForwardState.Captcha, Tomorrow), (entry.State, entry.NextAttempt!.Value));
-        Assert.Contains("1 Folge wartet", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("1 episode is waiting", entry.Message, StringComparison.Ordinal);
         Assert.Empty(entry.Seasons![1].Sent);
         Assert.Empty(entry.Seasons![1].Failed ?? []);
     }
@@ -182,7 +191,7 @@ public class DownloadTrackerTests
     [InlineData("running", 9, 100.0, 100, 9)]
     [InlineData("completed", 10, 0.0, 100, 10)]
     public void Fortschritt_ZaehltDieAngefangeneFolgeMit(string status, int current, double file, int percent, int loaded) =>
-        Assert.Equal(new DownloadProgress(percent, loaded), DownloadTracker.GetProgress(Sent(10, 7), new AwQueue([Job(7, status, 10, current)], new AwFileProgress(file, true))));
+        Assert.Equal(new DownloadProgress(percent, loaded, status == "completed" ? 10 : current, 10), DownloadTracker.GetProgress(Sent(10, 7), new AwQueue([Job(7, status, 10, current)], new AwFileProgress(file, true))));
 
     [Fact]
     public void Fortschritt_FehlgeschlageneSindNichtDa_UndOhneAuftragGibtEsKeinen()
@@ -243,15 +252,15 @@ public class DownloadTrackerTests
     [InlineData("kein HTML", false)]
     public void Skript_KommtVorDasLetzteSeitenende(string html, bool expected)
     {
-        var result = Jellyfin.Plugin.AniworldBridge.Web.WebScript.Insert(html);
-        Assert.Equal(expected, result.Contains("AniworldBridge/client.js?v=", StringComparison.Ordinal));
+        var result = Jellyfin.Plugin.AniworldBridge.Web.WebScript.Insert(html, "de");
+        Assert.Equal(expected, result.Contains("AniworldBridge/client.js?v=", StringComparison.Ordinal) && result.Contains("&amp;lang=de\"", StringComparison.Ordinal));
         Assert.Equal(html.Length, result.Replace(System.Text.RegularExpressions.Regex.Match(result, "<script defer[^>]*></script>").Value is { Length: > 0 } tag ? tag : "\0", string.Empty, StringComparison.Ordinal).Length);
         Assert.True(!expected || result.EndsWith("</script></body></html>", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
     public void Abfrage_Laeuft_NenntDieSeite() =>
-        Assert.StartsWith("SerienStream will wissen", DownloadTracker.Update(Sent(5, 7), [Asked(7, "running", 5, 0, [])], Now).Message, StringComparison.Ordinal);
+        Assert.StartsWith("SerienStream wants to know", DownloadTracker.Update(Sent(5, 7), [Asked(7, "running", 5, 0, [])], Now).Message, StringComparison.Ordinal);
 
     [Fact]
     public void AusDerWarteschlangeVerschwunden_SiehtSofortNach()

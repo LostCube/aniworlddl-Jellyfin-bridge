@@ -54,7 +54,7 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
 /// <param name="Title">Titel der Serie.</param>
 /// <param name="RequestedBy">Name, unter dem angefragt wurde.</param>
 /// <param name="State">Zustand.</param>
-/// <param name="Message">Erklärung für den Verlauf.</param>
+/// <param name="Message">Erklärung auf Englisch, oder in Einträgen aus älteren Fassungen auf Deutsch. Gezeigt wird <see cref="GetMessage"/>.</param>
 /// <param name="Updated">Letzte Bearbeitung.</param>
 /// <param name="NextAttempt">Wann wieder nachgesehen wird, null für nie.</param>
 /// <param name="Attempts">Fehlversuche in Folge, weil ein Dienst nicht antwortet.</param>
@@ -69,6 +69,7 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
 /// <param name="Target">Serie und Ordner in Jellyfin, damit neue Folgen gleich eingelesen werden.</param>
 /// <param name="MoreExpected">Ob noch Folgen erscheinen, die es in der Quelle noch nicht gibt.</param>
 /// <param name="Needed">Anzahl der Folgen, über die im Zustand <see cref="ForwardState.Approval"/> entschieden wird.</param>
+/// <param name="Text">Dieselbe Erklärung als Schlüssel mit Werten, damit sie in jeder Sprache erscheinen kann.</param>
 public record ForwardEntry(
     int RequestId,
     DateTime Created,
@@ -89,8 +90,20 @@ public record ForwardEntry(
     Guid? UserId = null,
     LibraryTarget? Target = null,
     bool MoreExpected = false,
-    int? Needed = null)
+    int? Needed = null,
+    UserText? Text = null)
 {
+    /// <summary>Setzt einen neuen Zustand samt Erklärung.</summary>
+    /// <param name="state">Der Zustand.</param>
+    /// <param name="text">Die Erklärung.</param>
+    /// <returns>Der geänderte Eintrag.</returns>
+    public ForwardEntry With(ForwardState state, UserText text) =>
+        this with { State = state, Text = text, Message = text.In(UserTexts.English) ?? text.Key };
+
+    /// <summary>Die Erklärung in der eingestellten Sprache.</summary>
+    /// <returns>Der Satz für den Verlauf.</returns>
+    public string GetMessage() => Text?.In(UserTexts.Language) ?? Message;
+
     /// <summary>Ob jemand den Stand dieser Anfrage sehen darf: wer angefragt hat und Admins.</summary>
     /// <param name="userId">Das Jellyfin-Konto.</param>
     /// <param name="isAdmin">Ob es ein Admin ist.</param>
@@ -197,9 +210,9 @@ public class RequestStore(ILogger<RequestStore> logger)
             if (_entries is null)
             {
                 // Beiseitelegen statt überschreiben. Danach ist es wie beim ersten Start: Offene Anfragen zählen als Altbestand
-                var damaged = FilePath + ".defekt";
+                var damaged = FilePath + ".damaged";
                 File.Move(FilePath, damaged, true);
-                logger.LogError("Der Verlauf war beschädigt und liegt jetzt in {File}. Offene Anfragen gelten wieder als Altbestand, „Erneut“ holt sie nach", damaged);
+                logger.LogError("The history was damaged and is now in {File}. Open requests count as already there again, \"Retry\" picks them up", damaged);
             }
         }
 

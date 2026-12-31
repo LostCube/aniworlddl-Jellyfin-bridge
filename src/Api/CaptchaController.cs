@@ -54,7 +54,7 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
                 ? config.AskUsers && IsAllowed(e)
                 : config.ShowProgress && e.IsVisibleTo(UserId, IsAdmin) && (e.Jobs is not null || (e.State == ForwardState.Done && e.Updated > recently)))
             .OrderByDescending(e => e.UserId == UserId)
-            .Select(e => new { e.RequestId, e.Title, e.State, Message = GetMessage(e), Mine = e.UserId == UserId, Percent = GetPercent(e) })
+            .Select(e => new { e.RequestId, e.Title, e.State, Message = GetMessage(e), Mine = e.UserId == UserId, Percent = GetPercent(e), sync.Progress.GetValueOrDefault(e.RequestId)?.Done, sync.Progress.GetValueOrDefault(e.RequestId)?.Total })
             .ToList<object>();
     }
 
@@ -138,7 +138,7 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
 
     // Die Gründe der Dienste können Pfade und Adressen enthalten, die gehen nur Admins etwas an
     private string GetMessage(ForwardEntry entry) =>
-        entry.State == ForwardState.Error && !IsAdmin ? "Das hat nicht geklappt. Ein Admin sieht den Grund im Verlauf." : entry.Message;
+        entry.State == ForwardState.Error && !IsAdmin ? UserText.Of(TextKey.AdminSeesReason).In(UserTexts.Language)! : entry.GetMessage();
 
     private int? GetPercent(ForwardEntry entry) =>
         entry.State == ForwardState.Done ? 100 : sync.Progress.GetValueOrDefault(entry.RequestId)?.Percent;

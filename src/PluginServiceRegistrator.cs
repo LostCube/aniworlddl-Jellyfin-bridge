@@ -21,6 +21,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<RequestForwarder>();
         serviceCollection.AddSingleton<SyncService>();
         serviceCollection.AddSingleton<IStartupFilter, WebScript>();
+        serviceCollection.AddSingleton<IStartupFilter, RequestsPage>();
         serviceCollection.AddHostedService(p => p.GetRequiredService<SyncService>());
     }
 }

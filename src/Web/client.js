@@ -4,6 +4,10 @@
     'use strict';
     if (window.AniworldBridge) return;
 
+    // Die Sprache steht in der Adresse, mit der die Seite dieses Skript einbindet
+    const german = /[?&]lang=de\b/.test(document.currentScript?.src ?? '');
+    const t = (en, de) => german ? de : en;
+
     const CHECK_EVERY = 10000;
     const LATER = 30 * 60 * 1000;
     // Ausschnitt in der Bildmitte: Dort liegt die Abfrage, außen herum ist nur Werbung
@@ -115,7 +119,7 @@
         const lines = element('div', 'abLines');
         const hide = button('×', () => { strip?.shown.forEach(key => hidden.add(key)); hideStrip(); });
         hide.className = 'abHide';
-        hide.setAttribute('aria-label', 'Download-Anzeige ausblenden');
+        hide.setAttribute('aria-label', t('Hide download progress', 'Download-Anzeige ausblenden'));
         root.append(lines, hide);
         document.body.append(root);
         return { root, lines, rows: new Map(), shown: [] };
@@ -124,11 +128,11 @@
     const keyOf = item => `${item.RequestId}:${item.State === 'Done' ? 'fertig' : 'lädt'}`;
 
     function describe(item) {
-        if (item.State === 'Done') return 'fertig';
-        if (item.State === 'Captcha') return 'wartet auf Captcha';
-        if (item.State !== 'Downloading') return 'wartet noch';
-        // "8 von 13 Folgen fertig." steht schon in der Meldung
-        return `${item.Message.match(/^\d+ von \d+/)?.[0] ?? ''} · ${item.Percent ?? 0} %`;
+        if (item.State === 'Done') return t('done', 'fertig');
+        if (item.State === 'Captcha') return t('waiting for captcha', 'wartet auf Captcha');
+        if (item.State !== 'Downloading' || !item.Total) return t('waiting', 'wartet noch');
+        const percent = item.Percent ?? 0;
+        return t(`${item.Done} of ${item.Total} · ${percent}%`, `${item.Done} von ${item.Total} · ${percent} %`);
     }
 
     function showStrip(items) {
@@ -157,7 +161,7 @@
                 const text = element('p', '');
                 const info = element('span', '');
                 const progress = makeBar();
-                const solve = button('Captcha lösen', () => openFor(item), true);
+                const solve = button(t('Solve captcha', 'Captcha lösen'), () => openFor(item), true);
                 solve.classList.add('abSolve');
                 text.append(element('span', '', item.Title), info);
                 line.append(text, progress.bar, solve);
@@ -188,10 +192,12 @@
         banner.setAttribute('role', 'status');
         const row = element('div', 'abRow');
         row.append(
-            button('Captcha lösen', () => openFor(item), true),
-            button('Später', () => { later.set(item.RequestId, Date.now() + LATER); hideBanner(); check(); }));
+            button(t('Solve captcha', 'Captcha lösen'), () => openFor(item), true),
+            button(t('Later', 'Später'), () => { later.set(item.RequestId, Date.now() + LATER); hideBanner(); check(); }));
         banner.append(
-            element('p', '', (item.Mine ? `Deine Anfrage „${item.Title}“` : `Die Anfrage „${item.Title}“`) + ' wartet: Die Seite will wissen, ob ein Mensch davor sitzt.'),
+            element('p', '', item.Mine
+                ? t(`Your request “${item.Title}” is waiting: The site wants to know whether you are human.`, `Deine Anfrage „${item.Title}“ wartet: Die Seite will wissen, ob ein Mensch davor sitzt.`)
+                : t(`The request “${item.Title}” is waiting: The site wants to know whether you are human.`, `Die Anfrage „${item.Title}“ wartet: Die Seite will wissen, ob ein Mensch davor sitzt.`)),
             row);
         document.body.append(banner);
     }
@@ -229,13 +235,13 @@
         const panel = element('div', 'abPanel');
         panel.setAttribute('role', 'dialog');
         panel.setAttribute('aria-modal', 'true');
-        panel.setAttribute('aria-label', 'Captcha lösen');
+        panel.setAttribute('aria-label', t('Solve captcha', 'Captcha lösen'));
         const text = element('p', '');
         text.setAttribute('role', 'status');
         const frame = element('div', 'abFrame');
         frame.hidden = true;
         const image = document.createElement('img');
-        image.alt = 'Abfrage der Seite. Tippe die Häkchen an.';
+        image.alt = t('The check of the site. Tap the checkboxes.', 'Abfrage der Seite. Tippe die Häkchen an.');
         image.draggable = false;
         frame.append(image);
 
@@ -247,19 +253,20 @@
         let asked = false;
         let answered = false;
 
+        const opening = t('One moment, the page is opening …', 'Moment, die Seite wird geöffnet …');
         const say = message => { if (text.textContent !== message) text.textContent = message; };
-        const again = button('Noch einmal starten', () => start(), true);
+        const again = button(t('Start again', 'Noch einmal starten'), () => start(), true);
         again.hidden = true;
-        const size = button('Ganze Seite zeigen', () => {
+        const size = button(t('Show the whole page', 'Ganze Seite zeigen'), () => {
             whole = !whole;
-            size.textContent = whole ? 'Nur die Abfrage zeigen' : 'Ganze Seite zeigen';
+            size.textContent = whole ? t('Show only the check', 'Nur die Abfrage zeigen') : t('Show the whole page', 'Ganze Seite zeigen');
             layout();
         });
         size.hidden = true;
-        const close = button('Schließen', () => closeView?.(false));
+        const close = button(t('Close', 'Schließen'), () => closeView?.(false));
         const row = element('div', 'abRow');
         row.append(again, size, close);
-        panel.append(element('h2', '', title || 'Captcha lösen'), text, progress.bar, frame, row);
+        panel.append(element('h2', '', title || t('Solve captcha', 'Captcha lösen')), text, progress.bar, frame, row);
         view.append(panel);
 
         function layout() {
@@ -299,7 +306,7 @@
 
         async function start() {
             again.hidden = true;
-            say('Moment, die Seite wird geöffnet …');
+            say(opening);
             await call(`Captcha/${id}/Start`, 'POST').catch(() => {});
             next(2000);
         }
@@ -316,14 +323,16 @@
                     asked = true;
                     frame.hidden = size.hidden = false;
                     again.hidden = progress.bar.hidden = true;
-                    say(answered ? 'Die Seite fragt noch einmal nach. Tippe wieder die Häkchen an und dann auf „Weiter“.' : 'Tippe im Bild die Häkchen an und dann auf „Weiter“. Passiert nichts, tippe noch einmal. Du hast zwei Minuten Zeit.');
+                    say(answered
+                        ? t('The site is asking again. Tap the checkboxes once more and then “Weiter”.', 'Die Seite fragt noch einmal nach. Tippe wieder die Häkchen an und dann auf „Weiter“.')
+                        : t('Tap the checkboxes in the picture and then “Weiter” (continue). If nothing happens, tap again. You have two minutes.', 'Tippe im Bild die Häkchen an und dann auf „Weiter“. Passiert nichts, tippe noch einmal. Du hast zwei Minuten Zeit.'));
                     delay = 900;
                 } else {
                     frame.hidden = size.hidden = true;
                     await explain();
                 }
             } catch {
-                say('Keine Verbindung. Ich versuche es gleich noch einmal …');
+                say(t('No connection. Trying again in a moment …', 'Keine Verbindung. Ich versuche es gleich noch einmal …'));
             }
             next(delay);
         }
@@ -336,18 +345,20 @@
             progress.bar.hidden = !['Downloading', 'Done'].includes(state?.State);
             progress.set(state?.Percent ?? 0, state?.State === 'Done');
             if (!state) {
-                say('Diese Anfrage wartet nicht mehr auf dich.');
+                say(t('This request is no longer waiting for you.', 'Diese Anfrage wartet nicht mehr auf dich.'));
             } else if (state.State === 'Captcha' && !state.Active) {
-                say('Die Zeit ist abgelaufen. Du kannst es gleich noch einmal versuchen.');
+                say(t('Time is up. You can try again right away.', 'Die Zeit ist abgelaufen. Du kannst es gleich noch einmal versuchen.'));
                 again.hidden = false;
             } else if (state.State === 'Downloading' && !asked) {
                 // Geschafft ist noch nichts: Die Seite fragt meist erst ein paar Sekunden nach dem Start
-                say(`${state.Message} Fragt die Seite nach einem Captcha, erscheint es hier.`);
+                say(`${state.Message} ${t('If the site asks for a captcha, it appears here.', 'Fragt die Seite nach einem Captcha, erscheint es hier.')}`);
             } else if (state.State === 'Downloading' || state.State === 'Done') {
                 answered = true;
-                say(`Geschafft! ${state.Message} Du kannst das Fenster schließen. Fragt die Seite noch einmal, meldet sich Jellyfin wieder.`);
+                say(t(
+                    `Done! ${state.Message} You can close this window. If the site asks again, Jellyfin will let you know.`,
+                    `Geschafft! ${state.Message} Du kannst das Fenster schließen. Fragt die Seite noch einmal, meldet sich Jellyfin wieder.`));
             } else {
-                say(['Waiting', 'Sent', 'Captcha'].includes(state.State) ? 'Moment, die Seite wird geöffnet …' : state.Message);
+                say(['Waiting', 'Sent', 'Captcha'].includes(state.State) ? opening : state.Message);
             }
         }
 
@@ -387,7 +398,7 @@
         document.body.append(view);
         close.focus();
 
-        say('Moment, die Seite wird geöffnet …');
+        say(opening);
         call(`Captcha/${id}`).then(r => r.ok ? r.json() : null).then(
             state => state?.State === 'Captcha' && !state.Active ? start() : next(0),
             () => next(0));

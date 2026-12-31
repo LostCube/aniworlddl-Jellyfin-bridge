@@ -15,6 +15,8 @@ Ein Jellyfin-Plugin, das Anfragen aus [Seerr](https://github.com/seerr-team/seer
 - Öffnet Captchas in einem Fenster in Jellyfin, am PC und am Handy.
 - Hält Anfragen mit mehr als 50 Folgen an, bis du sie genehmigst. Die Grenze lässt sich ändern.
 - Liest neue Folgen gleich in Jellyfin ein und holt die Metadaten.
+- Zeigt fertige Serien auf der Anfragen-Seite von Jellyfin Enhanced als verfügbar statt als „Demnächst“.
+- Gibt es auf Deutsch und Englisch.
 
 Filme werden nicht unterstützt.
 
@@ -83,7 +85,7 @@ Neue Folgen einer vorhandenen Serie landen in deren Ordner. Fehlt dafür der Pfa
 
 #### 3. Plugin
 
-Öffne in der Jellyfin-Verwaltung „aniworlddl-Jellyfin-bridge“, trag beide Adressen und Schlüssel ein und klick auf „Verbindung testen“. Das speichert auch. Läuft Jellyfin in Docker, nimm die IP-Adresse des Servers und nicht `localhost`.
+Öffne in der Jellyfin-Verwaltung „aniworlddl-Jellyfin-bridge“. Die Seite ist am Anfang auf Englisch, ganz oben stellst du sie unter „Plugin language“ auf Deutsch um. Trag dann beide Adressen und Schlüssel ein und klick auf „Verbindung testen“. Das speichert auch. Läuft Jellyfin in Docker, nimm die IP-Adresse des Servers und nicht `localhost`.
 
 Anfragen, die zu diesem Zeitpunkt schon offen sind, überspringt das Plugin. Mit „Erneut“ im Verlauf holst du sie nach.
 
@@ -144,8 +146,6 @@ Das Plugin steht unter der [GPLv3](LICENSE).
 
 A Jellyfin plugin that passes requests from [Seerr](https://github.com/seerr-team/seerr) to [AniWorld-Downloader](https://github.com/phoenixthrush/AniWorld-Downloader). Whoever requests a series sees the progress in Jellyfin. As soon as the first episode is done, the series is in the library.
 
-The plugin itself is in German only. This guide gives its button names in German, with a translation.
-
 ### Features
 
 - Passes new requests to the downloader automatically. It searches AniWorld first, then SerienStream. Anime is never downloaded from SerienStream.
@@ -155,6 +155,8 @@ The plugin itself is in German only. This guide gives its button names in German
 - Opens captchas in a window inside Jellyfin, on a computer or a phone.
 - Holds requests for more than 50 episodes until you approve them. You can change the limit.
 - Adds new episodes to Jellyfin right away and fetches their metadata.
+- Shows finished series as available instead of "Coming Soon" on the requests page of Jellyfin Enhanced.
+- Comes in English and German.
 
 Movies are not supported.
 
@@ -214,7 +216,7 @@ The downloader has to write to the folders Jellyfin reads from. In Docker you mo
 
 Then add a path for each folder in the downloader's settings under "Custom Paths". The folder needs the same name there as in Jellyfin, so `Anime` goes with `Anime`. Pick one path as the default for AniWorld and one for SerienStream.
 
-New episodes of a series you already have go into its folder. If the downloader has no path for that folder, the plugin downloads nothing and gives the reason in its history ("Verlauf").
+New episodes of a series you already have go into its folder. If the downloader has no path for that folder, the plugin downloads nothing and gives the reason in its history.
 
 #### 2. API keys
 
@@ -223,13 +225,13 @@ New episodes of a series you already have go into its folder. If the downloader 
 
 #### 3. Plugin
 
-Open "aniworlddl-Jellyfin-bridge" in the Jellyfin dashboard, enter both addresses and keys and click "Verbindung testen" (test connection). This saves them too. If Jellyfin runs in Docker, use the server's IP address, not `localhost`.
+Open "aniworlddl-Jellyfin-bridge" in the Jellyfin dashboard, enter both addresses and keys and click "Test connection". This saves them too. If Jellyfin runs in Docker, use the server's IP address, not `localhost`. The plugin starts in English, "Plugin language" at the top switches it to German.
 
-The plugin skips requests that are already open at this point. Use "Erneut" (again) in the history to pick them up.
+The plugin skips requests that are already open at this point. Use "Retry" in the history to pick them up.
 
 ### Captchas
 
-If the site asks for a captcha, the person who made the request gets a notice in Jellyfin. Admins see it too, and so does everyone else if you turn that on. You have two minutes per episode. If nobody answers for two episodes in a row, the plugin stops the job so that other downloads don't have to wait. "Captcha lösen" (solve captcha) picks it up again, otherwise the plugin retries the next day.
+If the site asks for a captcha, the person who made the request gets a notice in Jellyfin. Admins see it too, and so does everyone else if you turn that on. You have two minutes per episode. If nobody answers for two episodes in a row, the plugin stops the job so that other downloads don't have to wait. "Solve captcha" picks it up again, otherwise the plugin retries the next day.
 
 The notice and the progress bar appear wherever Jellyfin shows its web interface, so in the browser and in the official phone apps (tested on Android). Apps with their own interface, such as those on TVs, don't show them.
 

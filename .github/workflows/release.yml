@@ -35,5 +35,5 @@ jobs:
           cp "$RUNNER_TEMP/manifest.json" .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Katalog: $GITHUB_REF_NAME" manifest.json
+          git commit -m "Catalog: $GITHUB_REF_NAME" manifest.json
           git push origin main

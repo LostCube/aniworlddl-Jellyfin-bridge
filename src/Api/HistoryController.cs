@@ -23,7 +23,7 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         {
             sync.LastSync,
             sync.LastError,
-            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, e.Message, e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
+            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, Message = e.GetMessage(), e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
         };
 
     /// <summary>Prüft beide Verbindungen mit den gespeicherten Einstellungen.</summary>
@@ -34,13 +34,11 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<ActionResult<object>> Test(CancellationToken cancellationToken)
     {
-        var seerrResult = Check(async () => $"OK, {(await seerr.GetOpenRequestsAsync(cancellationToken).ConfigureAwait(false)).Count} offene Anfragen");
+        var seerrResult = Check(async () => UserText.Of(TextKey.SeerrOk, (await seerr.GetOpenRequestsAsync(cancellationToken).ConfigureAwait(false)).Count));
         var aniworldResult = Check(async () =>
         {
             var ping = await aniworld.PingAsync(cancellationToken).ConfigureAwait(false);
-            return ping.Scope == "read"
-                ? "Der API-Key darf nur lesen. Bitte einen mit Schreibrecht anlegen."
-                : $"OK, Version {ping.Version}";
+            return ping.Scope == "read" ? UserText.Of(TextKey.ReadOnlyKey) : UserText.Of(TextKey.AniworldOk, ping.Version ?? "?");
         });
         return new { Seerr = await seerrResult.ConfigureAwait(false), Aniworld = await aniworldResult.ConfigureAwait(false) };
     }
@@ -79,7 +77,7 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         }
         catch (ServiceException ex)
         {
-            return Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+            return Problem(UserTexts.Explain(ex), statusCode: StatusCodes.Status502BadGateway);
         }
 
         sync.Wake();
@@ -105,15 +103,15 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
             : Restart(requestId, entry => entry with { Link = url });
     }
 
-    private static async Task<string> Check(Func<Task<string>> action)
+    private static async Task<string> Check(Func<Task<UserText>> action)
     {
         try
         {
-            return await action().ConfigureAwait(false);
+            return (await action().ConfigureAwait(false)).In(UserTexts.Language)!;
         }
         catch (ServiceException ex)
         {
-            return ex.Message;
+            return UserTexts.Explain(ex);
         }
     }
 

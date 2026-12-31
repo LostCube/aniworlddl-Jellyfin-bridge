@@ -33,14 +33,15 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var id = request.Media.TmdbId;
         if (request.Type != "tv")
         {
-            var movie = await seerr.GetMovieAsync(id, cancellationToken).ConfigureAwait(false);
+            var movie = await seerr.GetMovieAsync(id, UserTexts.Language, cancellationToken).ConfigureAwait(false);
             return new RequestDetails(movie.Title ?? $"TMDB {id}", null, null);
         }
 
         var show = await seerr.GetTvAsync(id, "en", cancellationToken).ConfigureAwait(false);
         var german = await seerr.GetTvAsync(id, "de", cancellationToken).ConfigureAwait(false);
         // Ohne deutsche Übersetzung liefert TMDB den Originaltitel, oft in japanischer Schrift
-        var title = new[] { german.Name, show.Name }.OfType<string>().FirstOrDefault(Titles.HasLatin) ?? german.Name ?? $"TMDB {id}";
+        string?[] names = UserTexts.Language == UserTexts.German ? [german.Name, show.Name] : [show.Name, german.Name];
+        var title = names.OfType<string>().FirstOrDefault(Titles.HasLatin) ?? names[0] ?? $"TMDB {id}";
         return new RequestDetails(title, show, german);
     }
 
@@ -54,7 +55,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
     {
         if (details is not { Show: { } show, German: { } german })
         {
-            return entry with { State = ForwardState.Ignored, Message = "Filme werden nicht weitergegeben.", NextAttempt = null };
+            return entry.With(ForwardState.Ignored, UserText.Of(TextKey.MoviesIgnored)) with { NextAttempt = null };
         }
 
         var owned = library.Find(request.Media.TmdbId, show.ExternalIds?.ImdbId);
@@ -62,7 +63,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var home = owned.Folder is null ? null : paths.Find(p => p.IsFolder(owned.Folder));
         if (home is null && owned.Folder is not null)
         {
-            return Later(entry, ForwardState.Error, $"Die Serie liegt in „{owned.Folder}“, aber der Downloader hat keinen Pfad mit diesem Namen. Damit nichts im falschen Ordner landet, wird nichts geladen.");
+            return Later(entry, ForwardState.Error, UserText.Of(TextKey.WrongFolder, owned.Folder));
         }
 
         // Was im Anime-Ordner liegt, gilt als Anime, auch wenn TMDB es nicht so führt
@@ -75,9 +76,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             : new SeriesMatch(link.Source, new AwHit((await aniworld.GetSeriesAsync(link.Url, cancellationToken).ConfigureAwait(false)).Title ?? entry.Title, link.Url));
         if (found is null)
         {
-            return Later(entry, ForwardState.NotFound, isAnime
-                ? "Auf AniWorld nicht gefunden, und Anime werden nicht über SerienStream geladen. Mit „Link“ kannst du die Serie selbst zuordnen."
-                : "Weder auf AniWorld noch auf SerienStream gefunden. Mit „Link“ kannst du die Serie selbst zuordnen.");
+            return Later(entry, ForwardState.NotFound, UserText.Of(isAnime ? TextKey.AnimeNotFound : TextKey.NotFound));
         }
 
         var (source, match) = found;
@@ -89,7 +88,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         if (listed.Count == 0)
         {
             // Eine Serie ganz ohne Staffeln gibt es nicht: Die Seite hat gerade etwas anderes ausgeliefert, also bald noch einmal
-            throw new ServiceException($"{source.Name} zeigt gerade keine Staffeln an.");
+            throw new ServiceException(UserText.Of(TextKey.NoSeasons, source.Name));
         }
 
         var seasons = listed.Where(s => !s.AreMovies).ToList();
@@ -98,12 +97,12 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             : SeasonMapper.Map(requested, tmdb, seasons.Select(s => new SeasonSize(s.SeasonNumber, s.EpisodeCount ?? 0)));
         if (ranges is null)
         {
-            return Later(entry, ForwardState.Error, $"Seerr und {source.Name} teilen die Staffeln verschieden ein. Bitte trag mit „Link“ die richtige Staffel ein.");
+            return Later(entry, ForwardState.Error, UserText.Of(TextKey.SeasonsDiffer, source.Name));
         }
 
         if (ranges.Count == 0)
         {
-            return Later(entry, ForwardState.NotFound, $"Die Staffel gibt es auf {source.Name} noch nicht.");
+            return Later(entry, ForwardState.NotFound, UserText.Of(TextKey.SeasonNotYet, source.Name));
         }
 
         var wanted = ranges.GroupBy(r => r.Season).ToDictionary(g => seasons.Find(s => s.SeasonNumber == g.Key)!, g => g.ToList());
@@ -194,27 +193,20 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var count = load.Values.Sum(l => l.Count);
         if (request.Status == SeerrRequest.Pending && config.ApprovalLimit > 0 && count > config.ApprovalLimit)
         {
-            return entry with
-            {
-                State = ForwardState.Approval,
-                Message = $"{count} Folgen auf einmal, das sind mehr als {config.ApprovalLimit}. Nach deiner Genehmigung geht es los.",
-                Needed = count,
-                NextAttempt = null
-            };
+            return entry.With(ForwardState.Approval, UserText.Of(TextKey.TooMany, count, config.ApprovalLimit)) with { Needed = count, NextAttempt = null };
         }
 
-        var parts = new List<string>();
         // „Erneut“ während des Ladens findet den eigenen Auftrag wieder. Er bleibt ein eigener, sonst dürfte ihn das Plugin nicht mehr anhalten
         var own = (entry.OwnJobs ?? []).Where(jobs.Contains).ToList();
-        foreach (var (language, urls) in load.Where(l => l.Value.Count > 0))
+        var sending = load.Where(l => l.Value.Count > 0).ToList();
+        foreach (var (language, urls) in sending)
         {
             var queueId = await aniworld.DownloadAsync(
                 new AwDownload(match.Title, match.Url, urls, language, config.Provider, pathId),
                 cancellationToken).ConfigureAwait(false);
-            logger.LogInformation("{Title}: {Count} Folgen ({Language}) als Auftrag {QueueId} übergeben", entry.Title, urls.Count, language, queueId);
+            logger.LogInformation("{Title}: Sent {Count} episodes ({Language}) as job {QueueId}", entry.Title, urls.Count, language, queueId);
             jobs.Add(queueId);
             own.Add(queueId);
-            parts.Add($"{urls.Count} {(urls.Count == 1 ? "Folge" : "Folgen")} ({language})");
         }
 
         entry = entry with
@@ -226,37 +218,37 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             MoreExpected = unavailable > 0 || total < expected,
             Needed = null
         };
-        if (parts.Count > 0)
+        if (sending.Count > 0)
         {
-            var warning = pathId is null ? " Achtung: Im Downloader ist kein Standardordner eingetragen, die Dateien landen im allgemeinen Download-Ordner." : string.Empty;
-            return Later(entry, ForwardState.Sent, string.Join(", ", parts) + " an den Downloader übergeben." + warning);
+            var detail = sending.Count == 1 ? sending[0].Key : string.Join(", ", sending.Select(l => $"{l.Key}: {l.Value.Count}"));
+            return Later(entry, ForwardState.Sent, UserText.Of(pathId is null ? TextKey.SentWithoutFolder : TextKey.Sent, count, detail));
         }
 
         if (jobs.Count > 0)
         {
-            return Later(entry, ForwardState.Sent, "Steht schon in der Warteschlange des Downloaders.");
+            return Later(entry, ForwardState.Sent, UserText.Of(TextKey.AlreadyQueued));
         }
 
         if (failed > 0)
         {
-            return Later(entry, ForwardState.Error, $"{failed} {(failed == 1 ? "Folge ließ" : "Folgen ließen")} sich {MaxFailures}-mal nicht laden. Bitte im Downloader nachsehen.");
+            return Later(entry, ForwardState.Error, UserText.Of(TextKey.GaveUp, failed, MaxFailures));
         }
 
         if (lost > 0)
         {
-            return Later(entry, ForwardState.Cancelled, $"{lost} {(lost == 1 ? "übergebene Folge ist" : "übergebene Folgen sind")} nicht angekommen, vermutlich abgebrochen. „Erneut“ lädt sie noch einmal.");
+            return Later(entry, ForwardState.Cancelled, UserText.Of(TextKey.Lost, lost));
         }
 
         if (unavailable == total)
         {
-            return Later(entry, ForwardState.NotFound, "Noch keine Folge in einer gewünschten Sprache verfügbar.");
+            return Later(entry, ForwardState.NotFound, UserText.Of(TextKey.NoLanguage));
         }
 
         return entry.MoreExpected
-            ? Later(entry, ForwardState.Done, "Alle bisher verfügbaren Folgen sind da, neue kommen automatisch nach.")
-            : entry with { State = ForwardState.Done, Message = "Vollständig vorhanden.", NextAttempt = null };
+            ? Later(entry, ForwardState.Done, UserText.Of(TextKey.UpToDate))
+            : entry.With(ForwardState.Done, UserText.Of(TextKey.Complete)) with { NextAttempt = null };
     }
 
-    private static ForwardEntry Later(ForwardEntry entry, ForwardState state, string message) =>
-        entry with { State = state, Message = message, NextAttempt = DateTime.UtcNow + CheckAgain };
+    private static ForwardEntry Later(ForwardEntry entry, ForwardState state, UserText text) =>
+        entry.With(state, text) with { NextAttempt = DateTime.UtcNow + CheckAgain };
 }
