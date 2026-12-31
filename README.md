@@ -1,146 +1,6 @@
 # aniworlddl-Jellyfin-bridge
 
-[Deutsch](#deutsch) | [English](#english)
-
-## Deutsch
-
-Ein Jellyfin-Plugin, das Anfragen aus [Seerr](https://github.com/seerr-team/seerr) an den [AniWorld-Downloader](https://github.com/phoenixthrush/AniWorld-Downloader) weitergibt. Wer eine Serie anfragt, sieht den Fortschritt in Jellyfin. Sobald die erste Folge fertig ist, steht die Serie in der Bibliothek.
-
-### Funktionen
-
-- Gibt neue Anfragen automatisch an den Downloader weiter. Gesucht wird zuerst auf AniWorld, danach auf SerienStream. Anime werden nie über SerienStream geladen.
-- Überspringt Folgen, die schon in Jellyfin oder in der Warteschlange sind.
-- Prüft offene Anfragen täglich und lädt neue Folgen nach.
-- Zeigt in Jellyfin einen Balken mit dem Stand des Downloads.
-- Öffnet Captchas in einem Fenster in Jellyfin, am PC und am Handy.
-- Hält Anfragen mit mehr als 50 Folgen an, bis du sie genehmigst. Die Grenze lässt sich ändern.
-- Liest neue Folgen gleich in Jellyfin ein und holt die Metadaten.
-- Zeigt fertige Serien auf der Anfragen-Seite von Jellyfin Enhanced als verfügbar statt als „Demnächst“.
-- Gibt es auf Deutsch und Englisch.
-
-Filme werden nicht unterstützt.
-
-### Voraussetzungen
-
-- Jellyfin 12.4 oder neuer
-- Seerr, mit Jellyfin verbunden. Sonarr brauchst du nicht.
-- AniWorld-Downloader mit Weboberfläche
-- Optional: [Jellyfin Enhanced](https://github.com/n00bcodr/Jellyfin-Enhanced), wenn du Serien direkt in Jellyfin anfragen willst
-
-Getestet mit Jellyfin 12.4, Seerr 3.5.2 und AniWorld-Downloader 5.8.5.
-
-### Installation
-
-1. Lade das ZIP unter [Releases](https://github.com/LostCube/aniworlddl-Jellyfin-bridge/releases) herunter.
-2. Lege im Plugin-Ordner von Jellyfin einen Ordner `aniworlddl-Jellyfin-bridge` an und entpacke das ZIP dort hinein.
-3. Starte Jellyfin neu.
-
-| Jellyfin läuft als | Plugin-Ordner |
-|---|---|
-| Docker | `plugins` in dem Ordner, der im Container unter `/config` eingebunden ist |
-| Linux-Paket | `/var/lib/jellyfin/plugins` |
-| Windows | `C:\ProgramData\Jellyfin\Server\plugins` |
-
-Danach sieht es dort so aus:
-
-```
-plugins/
-└── aniworlddl-Jellyfin-bridge/
-    ├── Jellyfin.Plugin.AniworldBridge.dll
-    └── meta.json
-```
-
-Für ein Update ersetzt du die beiden Dateien und startest Jellyfin neu.
-
-#### Über den Plugin-Katalog
-
-Das geht nur, solange dieses Repository öffentlich ist. Klick in der Jellyfin-Verwaltung unter „Plugins“ auf „Repositories verwalten“ und trag diese Adresse ein:
-
-```
-https://raw.githubusercontent.com/LostCube/aniworlddl-Jellyfin-bridge/main/manifest.json
-```
-
-Danach steht das Plugin in der Liste der verfügbaren Plugins. Starte Jellyfin nach der Installation neu.
-
-### Einrichten
-
-#### 1. Ordner im Downloader
-
-Der Downloader muss in die Ordner schreiben, aus denen Jellyfin liest. In Docker bindest du sie ein, zum Beispiel so:
-
-```yaml
-    volumes:
-      - /pfad/zu/medien/Anime:/app/Anime
-      - /pfad/zu/medien/Serien:/app/Serien
-```
-
-Lege danach in den Einstellungen des Downloaders unter „Eigene Pfade“ für jeden Ordner einen Pfad an. Der Ordner muss dort genauso heißen wie in Jellyfin, also `Anime` zu `Anime`. Einen Pfad wählst du als Standard für AniWorld, einen für SerienStream.
-
-Neue Folgen einer vorhandenen Serie landen in deren Ordner. Fehlt dafür der Pfad im Downloader, lädt das Plugin nichts und nennt im Verlauf den Grund.
-
-#### 2. API-Schlüssel
-
-- Downloader: Lege ihn in den Einstellungen unter „API-Schlüssel“ mit „Lesen und herunterladen“ an. Er wird nur einmal angezeigt.
-- Seerr: Er steht in den Einstellungen unter „Allgemein“.
-
-#### 3. Plugin
-
-Öffne in der Jellyfin-Verwaltung „aniworlddl-Jellyfin-bridge“. Die Seite ist am Anfang auf Englisch, ganz oben stellst du sie unter „Plugin language“ auf Deutsch um. Trag dann beide Adressen und Schlüssel ein und klick auf „Verbindung testen“. Das speichert auch. Läuft Jellyfin in Docker, nimm die IP-Adresse des Servers und nicht `localhost`.
-
-Anfragen, die zu diesem Zeitpunkt schon offen sind, überspringt das Plugin. Mit „Erneut“ im Verlauf holst du sie nach.
-
-### Captchas
-
-Fragt die Seite nach einem Captcha, bekommt der Anfragende in Jellyfin einen Hinweis. Admins sehen ihn auch, auf Wunsch alle Nutzer. Pro Folge hast du zwei Minuten Zeit. Antwortet zwei Folgen lang niemand, hält das Plugin den Auftrag an, damit andere Downloads nicht warten. Mit „Captcha lösen“ geht es weiter, sonst versucht es das Plugin am nächsten Tag noch einmal.
-
-Hinweis und Balken erscheinen überall, wo Jellyfin seine Weboberfläche zeigt, also im Browser und in den offiziellen Handy-Apps (getestet unter Android). Apps mit eigener Oberfläche, etwa auf dem Fernseher, zeigen sie nicht.
-
-Setze in der `.env` des Downloaders `ANIWORLD_UBLOCK=1`, sonst öffnet das erste Antippen oft nur Werbung. Hast du den Downloader mit pip installiert, führe vorher einmal `aniworld --setup-ublock` aus.
-
-### Wenn etwas nicht klappt
-
-#### Serie nicht gefunden oder falsch zugeordnet
-
-Klick im Verlauf auf „Link“ und trag die Adresse der Serie ein. Ein Link mit `/staffel-5` am Ende lädt genau diese Staffel.
-
-#### Staffeln sind anders eingeteilt
-
-Seerr zählt nach TMDB oder TheTVDB, die Seiten oft anders. Das Plugin rechnet um, wenn die Folgenzahlen zusammenpassen. Sonst bittet es um einen Link zur Staffel.
-
-#### Serie liegt doppelt in der Bibliothek
-
-Der Downloader benennt neue Ordner nach `ANIWORLD_NAMING_TEMPLATE` in seiner `.env`, voreingestellt ist `Titel (Jahr) [imdbid-...]`. Heißt dein vorhandener Ordner anders, entsteht daneben ein zweiter. Pass die Vorlage an oder benenne deinen Ordner um.
-
-#### Gelöschte Anfrage lässt sich nicht neu stellen
-
-Das liegt am Zwischenspeicher von Jellyfin Enhanced. Schalte dort „Disable server-side response cache“ ein.
-
-#### Etwas anderes
-
-Der Verlauf im Plugin nennt bei jeder Anfrage den Grund. Mehr steht im Jellyfin-Log unter `AniworldBridge`.
-
-### Selbst bauen
-
-Mit Docker:
-
-```bash
-./build.sh
-```
-
-Oder mit dem .NET-SDK 10:
-
-```bash
-dotnet test tests
-dotnet publish src -c Release
-```
-
-Das ZIP liegt danach in `dist/`.
-
-Für eine neue Version erhöhst du die Nummer in `src/Jellyfin.Plugin.AniworldBridge.csproj`, pushst und setzt den passenden Tag, zum Beispiel `v1.0.1.0`. GitHub baut das Release dann selbst.
-
-### Lizenz
-
-Das Plugin steht unter der [GPLv3](LICENSE).
+[English](#english) | [Deutsch](#deutsch)
 
 ## English
 
@@ -281,3 +141,143 @@ For a new version, raise the number in `src/Jellyfin.Plugin.AniworldBridge.cspro
 ### License
 
 The plugin is licensed under the [GPLv3](LICENSE).
+
+## Deutsch
+
+Ein Jellyfin-Plugin, das Anfragen aus [Seerr](https://github.com/seerr-team/seerr) an den [AniWorld-Downloader](https://github.com/phoenixthrush/AniWorld-Downloader) weitergibt. Wer eine Serie anfragt, sieht den Fortschritt in Jellyfin. Sobald die erste Folge fertig ist, steht die Serie in der Bibliothek.
+
+### Funktionen
+
+- Gibt neue Anfragen automatisch an den Downloader weiter. Gesucht wird zuerst auf AniWorld, danach auf SerienStream. Anime werden nie über SerienStream geladen.
+- Überspringt Folgen, die schon in Jellyfin oder in der Warteschlange sind.
+- Prüft offene Anfragen täglich und lädt neue Folgen nach.
+- Zeigt in Jellyfin einen Balken mit dem Stand des Downloads.
+- Öffnet Captchas in einem Fenster in Jellyfin, am PC und am Handy.
+- Hält Anfragen mit mehr als 50 Folgen an, bis du sie genehmigst. Die Grenze lässt sich ändern.
+- Liest neue Folgen gleich in Jellyfin ein und holt die Metadaten.
+- Zeigt fertige Serien auf der Anfragen-Seite von Jellyfin Enhanced als verfügbar statt als „Demnächst“.
+- Gibt es auf Deutsch und Englisch.
+
+Filme werden nicht unterstützt.
+
+### Voraussetzungen
+
+- Jellyfin 12.4 oder neuer
+- Seerr, mit Jellyfin verbunden. Sonarr brauchst du nicht.
+- AniWorld-Downloader mit Weboberfläche
+- Optional: [Jellyfin Enhanced](https://github.com/n00bcodr/Jellyfin-Enhanced), wenn du Serien direkt in Jellyfin anfragen willst
+
+Getestet mit Jellyfin 12.4, Seerr 3.5.2 und AniWorld-Downloader 5.8.5.
+
+### Installation
+
+1. Lade das ZIP unter [Releases](https://github.com/LostCube/aniworlddl-Jellyfin-bridge/releases) herunter.
+2. Lege im Plugin-Ordner von Jellyfin einen Ordner `aniworlddl-Jellyfin-bridge` an und entpacke das ZIP dort hinein.
+3. Starte Jellyfin neu.
+
+| Jellyfin läuft als | Plugin-Ordner |
+|---|---|
+| Docker | `plugins` in dem Ordner, der im Container unter `/config` eingebunden ist |
+| Linux-Paket | `/var/lib/jellyfin/plugins` |
+| Windows | `C:\ProgramData\Jellyfin\Server\plugins` |
+
+Danach sieht es dort so aus:
+
+```
+plugins/
+└── aniworlddl-Jellyfin-bridge/
+    ├── Jellyfin.Plugin.AniworldBridge.dll
+    └── meta.json
+```
+
+Für ein Update ersetzt du die beiden Dateien und startest Jellyfin neu.
+
+#### Über den Plugin-Katalog
+
+Das geht nur, solange dieses Repository öffentlich ist. Klick in der Jellyfin-Verwaltung unter „Plugins“ auf „Repositories verwalten“ und trag diese Adresse ein:
+
+```
+https://raw.githubusercontent.com/LostCube/aniworlddl-Jellyfin-bridge/main/manifest.json
+```
+
+Danach steht das Plugin in der Liste der verfügbaren Plugins. Starte Jellyfin nach der Installation neu.
+
+### Einrichten
+
+#### 1. Ordner im Downloader
+
+Der Downloader muss in die Ordner schreiben, aus denen Jellyfin liest. In Docker bindest du sie ein, zum Beispiel so:
+
+```yaml
+    volumes:
+      - /pfad/zu/medien/Anime:/app/Anime
+      - /pfad/zu/medien/Serien:/app/Serien
+```
+
+Lege danach in den Einstellungen des Downloaders unter „Eigene Pfade“ für jeden Ordner einen Pfad an. Der Ordner muss dort genauso heißen wie in Jellyfin, also `Anime` zu `Anime`. Einen Pfad wählst du als Standard für AniWorld, einen für SerienStream.
+
+Neue Folgen einer vorhandenen Serie landen in deren Ordner. Fehlt dafür der Pfad im Downloader, lädt das Plugin nichts und nennt im Verlauf den Grund.
+
+#### 2. API-Schlüssel
+
+- Downloader: Lege ihn in den Einstellungen unter „API-Schlüssel“ mit „Lesen und herunterladen“ an. Er wird nur einmal angezeigt.
+- Seerr: Er steht in den Einstellungen unter „Allgemein“.
+
+#### 3. Plugin
+
+Öffne in der Jellyfin-Verwaltung „aniworlddl-Jellyfin-bridge“. Die Seite ist am Anfang auf Englisch, ganz oben stellst du sie unter „Plugin language“ auf Deutsch um. Trag dann beide Adressen und Schlüssel ein und klick auf „Verbindung testen“. Das speichert auch. Läuft Jellyfin in Docker, nimm die IP-Adresse des Servers und nicht `localhost`.
+
+Anfragen, die zu diesem Zeitpunkt schon offen sind, überspringt das Plugin. Mit „Erneut“ im Verlauf holst du sie nach.
+
+### Captchas
+
+Fragt die Seite nach einem Captcha, bekommt der Anfragende in Jellyfin einen Hinweis. Admins sehen ihn auch, auf Wunsch alle Nutzer. Pro Folge hast du zwei Minuten Zeit. Antwortet zwei Folgen lang niemand, hält das Plugin den Auftrag an, damit andere Downloads nicht warten. Mit „Captcha lösen“ geht es weiter, sonst versucht es das Plugin am nächsten Tag noch einmal.
+
+Hinweis und Balken erscheinen überall, wo Jellyfin seine Weboberfläche zeigt, also im Browser und in den offiziellen Handy-Apps (getestet unter Android). Apps mit eigener Oberfläche, etwa auf dem Fernseher, zeigen sie nicht.
+
+Setze in der `.env` des Downloaders `ANIWORLD_UBLOCK=1`, sonst öffnet das erste Antippen oft nur Werbung. Hast du den Downloader mit pip installiert, führe vorher einmal `aniworld --setup-ublock` aus.
+
+### Wenn etwas nicht klappt
+
+#### Serie nicht gefunden oder falsch zugeordnet
+
+Klick im Verlauf auf „Link“ und trag die Adresse der Serie ein. Ein Link mit `/staffel-5` am Ende lädt genau diese Staffel.
+
+#### Staffeln sind anders eingeteilt
+
+Seerr zählt nach TMDB oder TheTVDB, die Seiten oft anders. Das Plugin rechnet um, wenn die Folgenzahlen zusammenpassen. Sonst bittet es um einen Link zur Staffel.
+
+#### Serie liegt doppelt in der Bibliothek
+
+Der Downloader benennt neue Ordner nach `ANIWORLD_NAMING_TEMPLATE` in seiner `.env`, voreingestellt ist `Titel (Jahr) [imdbid-...]`. Heißt dein vorhandener Ordner anders, entsteht daneben ein zweiter. Pass die Vorlage an oder benenne deinen Ordner um.
+
+#### Gelöschte Anfrage lässt sich nicht neu stellen
+
+Das liegt am Zwischenspeicher von Jellyfin Enhanced. Schalte dort „Disable server-side response cache“ ein.
+
+#### Etwas anderes
+
+Der Verlauf im Plugin nennt bei jeder Anfrage den Grund. Mehr steht im Jellyfin-Log unter `AniworldBridge`.
+
+### Selbst bauen
+
+Mit Docker:
+
+```bash
+./build.sh
+```
+
+Oder mit dem .NET-SDK 10:
+
+```bash
+dotnet test tests
+dotnet publish src -c Release
+```
+
+Das ZIP liegt danach in `dist/`.
+
+Für eine neue Version erhöhst du die Nummer in `src/Jellyfin.Plugin.AniworldBridge.csproj`, pushst und setzt den passenden Tag, zum Beispiel `v1.0.1.0`. GitHub baut das Release dann selbst.
+
+### Lizenz
+
+Das Plugin steht unter der [GPLv3](LICENSE).
