@@ -26,6 +26,21 @@ Filme werden nicht unterstützt.
 
 Getestet mit Jellyfin 12.4, Seerr 3.5.2 und AniWorld-Downloader 5.8.5.
 
+### Benutzte Plugins
+
+Diese Plugins laufen auf meinem Server neben der Bridge. Nötig ist keines davon. Ohne Jellyfin Enhanced fragst du auf der Seite von Seerr an statt in Jellyfin.
+
+| Plugin | Version | Wofür |
+|---|---|---|
+| [Jellyfin Enhanced](https://github.com/n00bcodr/Jellyfin-Enhanced) | 12.20.0.0 | Zeigt Treffer aus Seerr in der Jellyfin-Suche, dort kannst du Serien gleich anfragen |
+| [Streamyfin](https://github.com/streamyfin/jellyfin-plugin-streamyfin) | 0.71.0.0 | Gehört zur App Streamyfin und meldet neue Folgen aufs Handy |
+| [Intro Skipper](https://github.com/intro-skipper/intro-skipper) | 12.0.8.0 | Erkennt den Vorspann und überspringt ihn |
+| [AniDB](https://github.com/jellyfin/jellyfin-plugin-anidb) | 13.0.0.0 | Metadaten für Anime |
+| [TheTVDB](https://github.com/jellyfin/jellyfin-plugin-tvdb) | 24.0.0.0 | Metadaten für Serien |
+| [Mind the Gaps](https://github.com/IDisposable/jellyfin-plugin-mindthegaps) | 12.0.11.0 | Zeigt, welche Filme und Folgen in der Bibliothek fehlen |
+| [Reports](https://github.com/jellyfin/jellyfin-plugin-reports) | 20.0.0.0 | Berichte über die Bibliothek |
+| [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) | 3.0.3.0 | Lässt andere Plugins die Weboberfläche anpassen |
+
 ### Installation
 
 1. Lade das ZIP unter [Releases](https://github.com/LostCube/aniworlddl-Jellyfin-bridge/releases) herunter.
@@ -160,6 +175,21 @@ Movies are not supported.
 - AniWorld-Downloader with its web interface
 
 Tested with Jellyfin 12.4, Seerr 3.5.2 and AniWorld-Downloader 5.8.5.
+
+### Plugins I use
+
+These plugins run next to the bridge on my server. None of them is required. Without Jellyfin Enhanced, you make requests on the Seerr website instead of in Jellyfin.
+
+| Plugin | Version | What it does |
+|---|---|---|
+| [Jellyfin Enhanced](https://github.com/n00bcodr/Jellyfin-Enhanced) | 12.20.0.0 | Shows Seerr results in the Jellyfin search, where you can request series right away |
+| [Streamyfin](https://github.com/streamyfin/jellyfin-plugin-streamyfin) | 0.71.0.0 | Belongs to the Streamyfin app and sends notifications about new episodes to your phone |
+| [Intro Skipper](https://github.com/intro-skipper/intro-skipper) | 12.0.8.0 | Detects intros and skips them |
+| [AniDB](https://github.com/jellyfin/jellyfin-plugin-anidb) | 13.0.0.0 | Metadata for anime |
+| [TheTVDB](https://github.com/jellyfin/jellyfin-plugin-tvdb) | 24.0.0.0 | Metadata for series |
+| [Mind the Gaps](https://github.com/IDisposable/jellyfin-plugin-mindthegaps) | 12.0.11.0 | Shows which movies and episodes are missing from the library |
+| [Reports](https://github.com/jellyfin/jellyfin-plugin-reports) | 20.0.0.0 | Reports about the library |
+| [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) | 3.0.3.0 | Lets other plugins change the web interface |
 
 ### Installation
 
