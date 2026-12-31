@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.AniworldBridge.Clients;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -12,6 +14,12 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 /// <param name="Folder">Name des Ordners, in dem die Serie liegt, z. B. "Kids". Null, wenn sie noch fehlt.</param>
 public record LibrarySeries(HashSet<(int Season, int Episode)> Episodes, string? Folder);
 
+/// <summary>Folgen, die da sind, aber nicht in der gewünschten Sprache.</summary>
+/// <param name="TmdbId">Nummer bei TMDB.</param>
+/// <param name="Title">Titel in Jellyfin.</param>
+/// <param name="Files">Dateien nach Staffel und Folge.</param>
+public record SeriesAudio(int TmdbId, string Title, Dictionary<(int Season, int Episode), string> Files);
+
 /// <summary>Folgen, die mitten in einer Serie fehlen.</summary>
 /// <param name="TmdbId">Nummer bei TMDB.</param>
 /// <param name="ImdbId">Nummer bei IMDb.</param>
@@ -23,7 +31,7 @@ public record SeriesGap(int TmdbId, string? ImdbId, string Title, Dictionary<int
 /// Schlägt in der Jellyfin-Bibliothek nach, was schon vorhanden ist. Das läuft über TMDB- und
 /// IMDb-ID und damit unabhängig von Ordnernamen und in allen Bibliotheken.
 /// </summary>
-public class LibraryLookup(ILibraryManager libraryManager)
+public partial class LibraryLookup(ILibraryManager libraryManager)
 {
     public LibrarySeries Find(int tmdbId, string? imdbId)
     {
@@ -49,6 +57,71 @@ public class LibraryLookup(ILibraryManager libraryManager)
             .Where(g => g.Seasons.Count > 0)
             .OrderBy(g => g.Title, StringComparer.CurrentCultureIgnoreCase)
     ];
+
+    /// <summary>Welche Kürzel eine gesprochene Sprache in den Dateien hat.</summary>
+    /// <param name="language">Sprache, wie der Downloader sie nennt, z. B. "German Dub".</param>
+    /// <returns>Die Kürzel, leer wenn es keine gesprochene Sprache ist.</returns>
+    public static string[] AudioCodes(string language) => language switch
+    {
+        "German Dub" => ["ger", "deu"],
+        "English Dub" => ["eng"],
+        _ => []
+    };
+
+    /// <summary>Sucht Folgen, denen die Tonspur in einer Sprache fehlt. Folgen mit unbekannter Sprache zählen nicht, sie könnte es schon sein.</summary>
+    /// <param name="codes">Kürzel der Sprache.</param>
+    /// <returns>Die Serien nach Titel.</returns>
+    public List<SeriesAudio> FindWithoutAudio(IReadOnlyCollection<string> codes)
+    {
+        var candidates = codes.Select(code => libraryManager.GetItemList(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.Episode], IsVirtualItem = false, Recursive = true, HasNoAudioTrackWithLanguage = code
+        }).OfType<Episode>().ToDictionary(e => e.Id)).Aggregate((a, b) => a.Where(e => b.ContainsKey(e.Key)).ToDictionary());
+        var series = AllSeries().ToDictionary(s => s.Id);
+        return
+        [
+            .. candidates.Values
+                .Where(e => e.ParentIndexNumber > 0 && e.IndexNumber > 0 && e.IndexNumberEnd is null && !string.IsNullOrEmpty(e.Path) && series.ContainsKey(e.SeriesId))
+                .Where(e => e.GetMediaStreams().Where(s => s.Type == MediaStreamType.Audio).ToList() is { Count: > 0 } audio
+                    && audio.TrueForAll(s => s.Language is { Length: 3 } known && known != "und" && !codes.Contains(known)))
+                .GroupBy(e => int.TryParse(series[e.SeriesId].GetProviderId(MetadataProvider.Tmdb), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0)
+                .Where(g => g.Key > 0)
+                .Select(g => new SeriesAudio(
+                    g.Key, series[g.First().SeriesId].Name, g.GroupBy(e => (e.ParentIndexNumber!.Value, e.IndexNumber!.Value)).ToDictionary(e => e.Key, e => e.First().Path)))
+                .OrderBy(g => g.Title, StringComparer.CurrentCultureIgnoreCase)
+        ];
+    }
+
+    /// <summary>
+    /// Ob der Downloader eine Datei wiederfindet. Nur dann ergänzt er den Ton, sonst legt er daneben eine zweite an.
+    /// Er sucht genau den Namen, den er heute vergeben würde, deshalb zählt auch die Großschreibung.
+    /// </summary>
+    /// <param name="path">Pfad der Datei.</param>
+    /// <param name="series">Die Serie, so wie die Seite sie führt.</param>
+    /// <param name="season">Staffel.</param>
+    /// <param name="episode">Folge.</param>
+    /// <returns>Ob Datei und Ordner passen.</returns>
+    public static bool IsNamedByDownloader(string path, AwSeries series, int season, int episode)
+    {
+        var title = ForbiddenInNames().Replace(series.Title ?? string.Empty, string.Empty).Trim();
+        var name = Path.GetFileName(path);
+        if (title.Length == 0
+            || (name != string.Create(CultureInfo.InvariantCulture, $"{title} S{season:00}E{episode:000}.mkv")
+                && name != string.Create(CultureInfo.InvariantCulture, $"{title} S{season:00}E{episode:00}.mkv")))
+        {
+            return false;
+        }
+
+        // Was hinter dem Titel steht, bestimmt seine Vorlage. Stehen dort Jahr oder IMDb-Nummer, müssen es die der Seite sein
+        string[] details = [series.ReleaseYear ?? string.Empty, series.Imdb ?? string.Empty];
+        return (Path.GetDirectoryName(path) ?? string.Empty).Split('/', '\\')
+            .Where(folder => folder.StartsWith(title, StringComparison.Ordinal))
+            .Select(folder => details.Where(d => d.Length > 0).Aggregate(folder[title.Length..], (rest, d) => rest.Replace(d, string.Empty, StringComparison.Ordinal)))
+            .Any(rest => !rest.Any(char.IsAsciiDigit));
+    }
+
+    [GeneratedRegex(@"[<>:""/\\|?*]")]
+    private static partial Regex ForbiddenInNames();
 
     /// <summary>Welche Nummern zwischen der ersten und der letzten Folge einer Staffel fehlen.</summary>
     /// <param name="episodes">Vorhandene Folgen als Paare aus Staffel und Folge.</param>

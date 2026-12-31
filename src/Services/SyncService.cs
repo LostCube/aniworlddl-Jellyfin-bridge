@@ -57,7 +57,28 @@ public class SyncService(
     /// <param name="gap">Die Serie und was fehlt.</param>
     /// <param name="userId">Wer darum gebeten hat.</param>
     /// <returns>Ob es geklappt hat. Vor dem ersten Durchlauf geht es nicht, sonst gälte der Altbestand als neu.</returns>
-    public bool Fill(SeriesGap gap, Guid userId)
+    public bool Fill(SeriesGap gap, Guid userId) => Add(gap.TmdbId, gap.Title, gap.Seasons, null, userId);
+
+    /// <summary>Lädt für vorhandene Folgen eine Tonspur nach.</summary>
+    /// <param name="series">Die Serie und ihre Dateien.</param>
+    /// <param name="language">Sprache, wie der Downloader sie nennt.</param>
+    /// <param name="userId">Wer darum gebeten hat.</param>
+    /// <returns>Ob es geklappt hat.</returns>
+    public bool AddAudio(SeriesAudio series, string language, Guid userId)
+    {
+        var known = store.Get(ForwardEntry.IdFor(series.TmdbId, true));
+        if (known?.IsOpenFor(language) == true)
+        {
+            // Sonst käme eine zweite Probe
+            return true;
+        }
+
+        // Wer die Probe einer Serie schon genehmigt hat, braucht keine neue
+        var audio = known?.Audio is { Confirmed: true } confirmed && confirmed.Language == language ? confirmed : new AudioJob(language);
+        return Add(series.TmdbId, series.Title, series.Files.Keys.GroupBy(f => f.Season, f => f.Episode).ToDictionary(g => g.Key, g => g.Order().ToList()), audio, userId);
+    }
+
+    private bool Add(int tmdbId, string title, Dictionary<int, List<int>> seasons, AudioJob? audio, Guid userId)
     {
         if (store.IsNew)
         {
@@ -65,11 +86,12 @@ public class SyncService(
         }
 
         // Dieselbe Serie behält ihren Eintrag, samt Link und laufendem Auftrag
-        var id = -gap.TmdbId;
-        var entry = store.Get(id) ?? new ForwardEntry(id, DateTime.UtcNow, gap.Title, null, ForwardState.Waiting, string.Empty, DateTime.UtcNow);
+        var id = ForwardEntry.IdFor(tmdbId, audio is not null);
+        var entry = store.Get(id) ?? new ForwardEntry(id, DateTime.UtcNow, title, null, ForwardState.Waiting, string.Empty, DateTime.UtcNow);
         store.Save(entry.With(ForwardState.Waiting, UserText.Of(TextKey.Working)) with
         {
-            Created = DateTime.UtcNow, Updated = DateTime.UtcNow, NextAttempt = DateTime.UtcNow, Attempts = 0, Manual = true, UserId = userId, Gaps = gap.Seasons
+            Created = DateTime.UtcNow, Updated = DateTime.UtcNow, NextAttempt = DateTime.UtcNow, Attempts = 0, Manual = true, UserId = userId, Gaps = seasons, Audio = audio,
+            Seasons = audio is null ? entry.Seasons : null
         });
         Wake();
         return true;
@@ -194,10 +216,10 @@ public class SyncService(
                 }
             }
 
-            foreach (var entry in store.GetAll().Where(e => e.Gaps is not null && IsDue(e, false, config)))
+            foreach (var entry in store.GetAll().Where(e => e.Gaps is not null && e.State != ForwardState.Approval && IsDue(e, false, config)))
             {
-                var tmdbId = -entry.RequestId;
-                var result = await ProcessAsync(entry, tmdbId, true, new Order(tmdbId, new HashSet<int>(), false, entry.Gaps), cancellationToken).ConfigureAwait(false);
+                var tmdbId = ForwardEntry.TmdbIdOf(entry.RequestId);
+                var result = await ProcessAsync(entry, tmdbId, true, new Order(tmdbId, new HashSet<int>(), false, entry.Gaps, entry.Audio), cancellationToken).ConfigureAwait(false);
                 if (result.Attempts > 0)
                 {
                     break;
@@ -280,6 +302,12 @@ public class SyncService(
             var updated = stopped.Exists(j => entry.Jobs!.Contains(j.Id))
                 ? DownloadTracker.Stopped(entry, stopped, DateTime.UtcNow)
                 : DownloadTracker.Update(entry, queue.Items, DateTime.UtcNow);
+            if (updated is { Audio: not null, State: ForwardState.Done, Jobs: null })
+            {
+                // Probe prüfen oder nachsehen, ob noch etwas offen ist
+                updated = updated with { NextAttempt = DateTime.UtcNow };
+            }
+
             if (updated != entry)
             {
                 store.Replace(entry, (updated with { Updated = DateTime.UtcNow }).FinishedSince(entry));

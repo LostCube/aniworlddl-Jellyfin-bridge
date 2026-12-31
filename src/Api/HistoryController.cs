@@ -24,7 +24,7 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         {
             sync.LastSync,
             sync.LastError,
-            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, Message = e.GetMessage(), e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, IsGap = e.Gaps is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
+            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, Message = e.GetMessage(), e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, IsGap = e.Gaps is not null && e.Audio is null, IsAudio = e.Audio is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
         };
 
     /// <summary>Prüft beide Verbindungen mit den gespeicherten Einstellungen.</summary>
@@ -67,9 +67,20 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult> Approve(int requestId, CancellationToken cancellationToken)
     {
-        if (store.Get(requestId) is null)
+        if (store.Get(requestId) is not { } entry)
         {
             return NotFound();
+        }
+
+        if (entry.Audio is { } audio)
+        {
+            // Hier geht es nicht um Seerr: Die Probefolge ist gut, jetzt kommt der Rest
+            if (entry.State == ForwardState.Approval)
+            {
+                sync.Restart(requestId, e => e with { Audio = audio with { Confirmed = true } });
+            }
+
+            return NoContent();
         }
 
         try
@@ -111,7 +122,7 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<IEnumerable<object>> GetGaps() =>
         library.FindGaps()
-            .Select(g => new { g.TmdbId, g.Title, Seasons = g.Seasons.Select(s => new { Season = s.Key, Episodes = s.Value }), Active = store.Get(-g.TmdbId)?.Jobs is not null })
+            .Select(g => new { g.TmdbId, g.Title, Seasons = g.Seasons.Select(s => new { Season = s.Key, Episodes = s.Value }), Active = store.Get(ForwardEntry.IdFor(g.TmdbId, false))?.Jobs is not null })
             .ToList<object>();
 
     /// <summary>Lädt die fehlenden Folgen einer Serie.</summary>
@@ -132,6 +143,56 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         }
 
         return sync.Fill(gap, Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var user) ? user : Guid.Empty) ? NoContent() : Conflict();
+    }
+
+    /// <summary>Sucht Folgen, denen die Tonspur in der eingestellten Sprache fehlt.</summary>
+    /// <response code="200">Die Serien.</response>
+    /// <response code="409">Eingestellt ist keine gesprochene Sprache.</response>
+    /// <returns>Die Serien.</returns>
+    [HttpGet("Audio")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult<IEnumerable<object>> GetAudio()
+    {
+        var language = Plugin.Instance!.Configuration.Language;
+        return LibraryLookup.AudioCodes(language) is { Length: > 0 } codes
+            ? library.FindWithoutAudio(codes)
+                .Select(s => new
+                {
+                    s.TmdbId,
+                    s.Title,
+                    Seasons = s.Files.Keys.GroupBy(f => f.Season, f => f.Episode).OrderBy(g => g.Key).Select(g => new { Season = g.Key, Episodes = g.Order() }),
+                    Active = store.Get(ForwardEntry.IdFor(s.TmdbId, true))?.IsOpenFor(language) == true
+                })
+                .ToList<object>()
+            : Conflict();
+    }
+
+    /// <summary>Lädt die Tonspur für eine Serie nach, zuerst für eine Probefolge.</summary>
+    /// <param name="tmdbId">Nummer der Serie bei TMDB.</param>
+    /// <response code="204">Vorgemerkt.</response>
+    /// <response code="404">Bei dieser Serie fehlt nichts.</response>
+    /// <response code="409">Das Plugin ist noch nicht fertig eingerichtet.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpPost("Audio/{tmdbId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult AddAudio(int tmdbId)
+    {
+        var language = Plugin.Instance!.Configuration.Language;
+        var codes = LibraryLookup.AudioCodes(language);
+        if (codes.Length == 0)
+        {
+            return Conflict();
+        }
+
+        if (library.FindWithoutAudio(codes).Find(s => s.TmdbId == tmdbId) is not { } series)
+        {
+            return NotFound();
+        }
+
+        return sync.AddAudio(series, language, Guid.TryParse(User.FindFirstValue("Jellyfin-UserId"), out var user) ? user : Guid.Empty) ? NoContent() : Conflict();
     }
 
     private static async Task<string> Check(Func<Task<UserText>> action)

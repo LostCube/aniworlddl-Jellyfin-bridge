@@ -48,6 +48,13 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
     public static readonly SeasonProgress Empty = new(null, [], []);
 }
 
+/// <summary>Nachladen einer Tonspur. Zuerst kommt eine Probefolge, der Rest nach einer Bestätigung.</summary>
+/// <param name="Language">Sprache, wie der Downloader sie nennt.</param>
+/// <param name="File">Datei der Probefolge.</param>
+/// <param name="Written">Änderungszeit dieser Datei vor der Übergabe. Ist es danach eine andere, hat der Downloader die Datei gefunden und ergänzt.</param>
+/// <param name="Confirmed">Ob jemand die Probefolge für gut befunden hat.</param>
+public record AudioJob(string Language, string? File = null, DateTime? Written = null, bool Confirmed = false);
+
 /// <summary>Bearbeitungsstand einer Anfrage aus Seerr.</summary>
 /// <param name="RequestId">Nummer in Seerr.</param>
 /// <param name="Created">Erstellzeit in Seerr. Nach einer Neuinstallation von Seerr beginnen die Nummern wieder bei 1, die Zeit unterscheidet sie.</param>
@@ -73,6 +80,7 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
 /// <param name="Corrected">Die Zuordnung wurde gerade von Hand geändert: Eigene Aufträge, die nicht mehr dazu passen, werden angehalten.</param>
 /// <param name="Finished">Wann zuletzt ein Download fertig wurde. Die tägliche Prüfung ändert daran nichts.</param>
 /// <param name="Gaps">Fehlende Folgen je Staffel, wenn der Eintrag eine Lücke in Jellyfin schließt. Dazu gibt es keine Anfrage in Seerr, die Nummer ist deshalb negativ.</param>
+/// <param name="Audio">Gesetzt, wenn zu den Folgen in <paramref name="Gaps"/> nur eine Tonspur fehlt.</param>
 public record ForwardEntry(
     int RequestId,
     DateTime Created,
@@ -97,8 +105,28 @@ public record ForwardEntry(
     UserText? Text = null,
     bool Corrected = false,
     DateTime? Finished = null,
-    Dictionary<int, List<int>>? Gaps = null)
+    Dictionary<int, List<int>>? Gaps = null,
+    AudioJob? Audio = null)
 {
+    private const int AudioOffset = 1_000_000_000;
+
+    /// <summary>Nummer eines Eintrags, zu dem es keine Anfrage in Seerr gibt.</summary>
+    /// <param name="tmdbId">Nummer der Serie bei TMDB.</param>
+    /// <param name="isAudio">Ob eine Tonspur nachgeladen wird, sonst fehlen Folgen.</param>
+    /// <returns>Eine negative Nummer.</returns>
+    public static int IdFor(int tmdbId, bool isAudio) => isAudio ? -tmdbId - AudioOffset : -tmdbId;
+
+    /// <summary>Die Serie zu einer Nummer aus <see cref="IdFor"/>.</summary>
+    /// <param name="requestId">Die negative Nummer.</param>
+    /// <returns>Nummer bei TMDB.</returns>
+    public static int TmdbIdOf(int requestId) => -requestId % AudioOffset;
+
+    /// <summary>Ob eine Tonspur schon geladen wird, auf eine Genehmigung wartet oder weiter nach ihr gesucht wird.</summary>
+    /// <param name="language">Sprache, wie der Downloader sie nennt.</param>
+    /// <returns>Ob der Eintrag noch offen ist.</returns>
+    public bool IsOpenFor(string language) =>
+        Audio?.Language == language && (Jobs is not null || NextAttempt is not null || State == ForwardState.Approval);
+
     /// <summary>Merkt sich die Zeit, wenn der Eintrag gerade fertig geworden ist.</summary>
     /// <param name="before">Der Stand davor.</param>
     /// <returns>Der Eintrag.</returns>

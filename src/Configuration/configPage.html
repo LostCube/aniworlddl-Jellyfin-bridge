@@ -130,8 +130,15 @@
             <p data-de="Findet Folgen, die mitten in einer Staffel fehlen, auch bei Serien, die nie angefragt wurden. Geladen wird erst, wenn du klickst.">Finds episodes that are missing in the middle of a season, also for series nobody requested. Nothing is downloaded until you click.</p>
             <button is="emby-button" type="button" class="raised abFindGaps"><span data-de="Nach Lücken suchen">Find gaps</span></button>
             <button is="emby-button" type="button" class="raised abFillGaps" style="display: none"><span data-de="Alle laden">Download all</span></button>
-            <p class="abGapResult"></p>
-            <div class="abGaps"></div>
+            <p class="abGapsResult"></p>
+            <div class="abGapsList"></div>
+
+            <h2 class="sectionTitle" data-de="Fehlende Tonspur">Missing audio</h2>
+            <p data-de="Findet Folgen, denen die oben eingestellte Sprache fehlt, und ergänzt den Ton in der vorhandenen Datei. Der Originalton bleibt erhalten, fest ins Bild eingebaute Untertitel bleiben sichtbar. Zuerst kommt eine Probefolge, der Rest erst nach deiner Genehmigung. Folgen ohne Sprachangabe in der Datei erscheinen hier nicht.">Finds episodes that lack the language set above and adds the audio to the existing file. The original audio stays, and so do subtitles that are part of the picture. A sample episode comes first, the rest only after your approval. Episodes whose file does not name a language are not listed here.</p>
+            <p data-de="Jellyfin spielt danach weiter den Originalton, bis jeder in seinem Profil unter „Wiedergabe“ die bevorzugte Audiosprache einstellt und „Standardtonspur unabhängig von der Sprache abspielen“ ausschaltet.">Afterwards Jellyfin keeps playing the original audio until everyone sets the preferred audio language in their profile under “Playback” and turns off “Play default audio track regardless of language”.</p>
+            <button is="emby-button" type="button" class="raised abFindAudio"><span data-de="Nach fehlender Tonspur suchen">Find missing audio</span></button>
+            <p class="abAudioResult"></p>
+            <div class="abAudioList"></div>
 
             <h2 class="sectionTitle" data-de="Verlauf">History</h2>
             <p data-de="Offene Anfragen werden täglich noch einmal geprüft, damit neue Folgen nachkommen. Was du gelöscht oder abgebrochen hast, wird dabei nicht wieder geladen. „Erneut“ lädt alles, was fehlt.">Open requests are checked again every day so that new episodes follow. Anything you deleted or cancelled is not downloaded again. “Retry” downloads everything that is missing.</p>
@@ -153,7 +160,6 @@
             let timer;
             let editing = false;
             let german = false;
-            let gaps = [];
 
             const t = (en, de) => german ? de : en;
 
@@ -178,7 +184,7 @@
             function setLanguage(language) {
                 german = language === 'de';
                 translate();
-                renderGaps();
+                finders.forEach(render => render());
             }
 
             const call = (type, path, body) => ApiClient.ajax({
@@ -275,6 +281,7 @@
                 info.textContent = [
                     entry.Message,
                     entry.IsGap && t('missing episodes', 'fehlende Folgen'),
+                    entry.IsAudio && t('missing audio', 'fehlende Tonspur'),
                     entry.RequestedBy && t('by ', 'von ') + entry.RequestedBy,
                     new Date(entry.Updated).toLocaleString(),
                     entry.NextAttempt && entry.State !== 'Waiting' && t('next check ', 'nächste Prüfung ') + new Date(entry.NextAttempt).toLocaleString()
@@ -317,72 +324,87 @@
                 });
             }
 
-            function describeGap(gap) {
-                return gap.Seasons.map(season => {
-                    const some = season.Episodes.slice(0, 12).join(', ');
-                    const rest = season.Episodes.length > 12 ? t(' and ', ' und ') + (season.Episodes.length - 12) + t(' more', ' weitere') : '';
-                    return t('Season ', 'Staffel ') + season.Season + ': ' + (season.Episodes.length === 1 ? t('episode ', 'Folge ') : t('episodes ', 'Folgen ')) + some + rest;
-                }).join(' · ');
+            function plural(count, one, many) {
+                return count === 1 ? one : many;
             }
 
-            function renderGaps() {
-                page.querySelector('.abGaps').replaceChildren(...gaps.map(gap => {
-                    const row = document.createElement('div');
-                    row.className = 'listItem listItem-border';
-                    const body = document.createElement('div');
-                    body.className = 'listItemBody two-line';
-                    const title = document.createElement('div');
-                    title.className = 'listItemBodyText';
-                    title.textContent = gap.Title;
-                    const info = document.createElement('div');
-                    info.className = 'listItemBodyText secondary';
-                    info.style.whiteSpace = 'normal';
-                    info.textContent = describeGap(gap) + (gap.note ? ' · ' + t(...gap.note) : '');
-                    body.append(title, info);
-                    row.append(body);
-                    if (!gap.sent) row.append(button(t('Download', 'Laden'), () => fill(gap)));
-                    return row;
-                }));
-                page.querySelector('.abFillGaps').style.display = gaps.filter(gap => !gap.sent).length > 1 ? '' : 'none';
-            }
+            // Zwei Suchen mit demselben Ablauf: fehlende Folgen und fehlende Tonspuren
+            function makeFinder(path, name, describeSeason, summary, nothing) {
+                const find = page.querySelector('.abFind' + name);
+                const all = page.querySelector('.abFill' + name);
+                const result = page.querySelector('.ab' + name + 'Result');
+                let series = [];
 
-            async function findGaps() {
-                const result = page.querySelector('.abGapResult');
-                result.textContent = t('Searching …', 'Suche läuft …');
-                try {
-                    gaps = await call('GET', 'Gaps');
-                    gaps.filter(gap => gap.Active).forEach(gap => { gap.sent = true; gap.note = ['already downloading', 'lädt schon']; });
-                    const count = gaps.reduce((sum, gap) => sum + gap.Seasons.reduce((n, season) => n + season.Episodes.length, 0), 0);
-                    result.textContent = count === 0 ? t('No gaps found.', 'Keine Lücken gefunden.')
-                        : t('Missing episodes: ', 'Fehlende Folgen: ') + count + t(', series: ', ', Serien: ') + gaps.length;
-                } catch {
-                    gaps = [];
-                    result.textContent = t('The search did not work, the Jellyfin log has the details.', 'Die Suche hat nicht geklappt, Details stehen im Jellyfin-Log.');
+                function render() {
+                    page.querySelector('.ab' + name + 'List').replaceChildren(...series.map(item => {
+                        const row = document.createElement('div');
+                        row.className = 'listItem listItem-border';
+                        const body = document.createElement('div');
+                        body.className = 'listItemBody two-line';
+                        const title = document.createElement('div');
+                        title.className = 'listItemBodyText';
+                        title.textContent = item.Title;
+                        const info = document.createElement('div');
+                        info.className = 'listItemBodyText secondary';
+                        info.style.whiteSpace = 'normal';
+                        info.textContent = item.Seasons.map(season => t('Season ', 'Staffel ') + season.Season + ': ' + describeSeason(season.Episodes)).join(' · ')
+                            + (item.note ? ' · ' + t(...item.note) : '');
+                        body.append(title, info);
+                        row.append(body);
+                        if (!item.sent) row.append(button(t('Download', 'Laden'), () => fill(item)));
+                        return row;
+                    }));
+                    if (all) all.style.display = series.filter(item => !item.sent).length > 1 ? '' : 'none';
                 }
 
-                renderGaps();
-            }
+                async function search() {
+                    result.textContent = t('Searching …', 'Suche läuft …');
+                    series = [];
+                    try {
+                        series = await call('GET', path);
+                        series.filter(item => item.Active).forEach(item => { item.sent = true; item.note = ['already in the history below', 'steht schon unten im Verlauf']; });
+                        const count = series.reduce((sum, item) => sum + item.Seasons.reduce((n, season) => n + season.Episodes.length, 0), 0);
+                        result.textContent = count === 0 ? t(...nothing) : t(...summary) + count + t(', series: ', ', Serien: ') + series.length;
+                    } catch (error) {
+                        result.textContent = error?.status === 409
+                            ? t('For this, a spoken language (Dub) has to be set above.', 'Dafür muss oben eine gesprochene Sprache (Dub) eingestellt sein.')
+                            : t('The search did not work, the Jellyfin log has the details.', 'Die Suche hat nicht geklappt, Details stehen im Jellyfin-Log.');
+                    }
 
-            async function fill(gap) {
-                try {
-                    await call('POST', 'Gaps/' + gap.TmdbId);
-                    gap.sent = true;
-                    gap.note = ['passed on, see the history below', 'übernommen, der Stand steht unten im Verlauf'];
-                } catch (error) {
-                    gap.note = error?.status === 409
-                        ? ['please set up and test the connection above first', 'bitte zuerst oben die Verbindung einrichten und testen']
-                        : ['that did not work', 'das hat nicht geklappt'];
+                    render();
                 }
 
-                renderGaps();
-                await refresh();
+                async function fill(item) {
+                    try {
+                        await call('POST', path + '/' + item.TmdbId);
+                        item.sent = true;
+                        item.note = ['passed on, see the history below', 'übernommen, der Stand steht unten im Verlauf'];
+                    } catch (error) {
+                        item.note = error?.status === 409
+                            ? ['please set up and test the connection above first', 'bitte zuerst oben die Verbindung einrichten und testen']
+                            : ['that did not work', 'das hat nicht geklappt'];
+                    }
+
+                    render();
+                    await refresh();
+                }
+
+                find.addEventListener('click', search);
+                all?.addEventListener('click', async () => {
+                    // Nacheinander, damit im Verlauf nichts durcheinandergerät
+                    for (const item of series.filter(i => !i.sent)) await fill(item);
+                });
+                return render;
             }
 
-            page.querySelector('.abFindGaps').addEventListener('click', findGaps);
-            page.querySelector('.abFillGaps').addEventListener('click', async () => {
-                // Nacheinander, damit im Verlauf nichts durcheinandergerät
-                for (const gap of gaps.filter(g => !g.sent)) await fill(gap);
-            });
+            const finders = [
+                makeFinder('Gaps', 'Gaps', episodes => {
+                    const rest = episodes.length > 12 ? t(' and ', ' und ') + (episodes.length - 12) + t(' more', ' weitere') : '';
+                    return plural(episodes.length, t('episode ', 'Folge '), t('episodes ', 'Folgen ')) + episodes.slice(0, 12).join(', ') + rest;
+                }, ['Missing episodes: ', 'Fehlende Folgen: '], ['No gaps found.', 'Keine Lücken gefunden.']),
+                makeFinder('Audio', 'Audio', episodes => episodes.length + plural(episodes.length, t(' episode', ' Folge'), t(' episodes', ' Folgen')),
+                    ['Episodes without this audio: ', 'Folgen ohne diese Tonspur: '], ['No episodes found that lack this audio.', 'Keine Folge gefunden, der diese Tonspur fehlt.'])
+            ];
 
             page.querySelector('.abForm').addEventListener('submit', event => {
                 event.preventDefault();

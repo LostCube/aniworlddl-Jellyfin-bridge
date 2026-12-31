@@ -1,0 +1,100 @@
+using System.Text.Json;
+using Jellyfin.Plugin.AniworldBridge.Clients;
+using Jellyfin.Plugin.AniworldBridge.Services;
+using Xunit;
+
+public class AudioTests
+{
+    [Theory]
+    // Je nach Vorlage steht hinter dem Titel nichts, das Jahr oder die IMDb-Nummer
+    [InlineData("/Anime/Attack on Titan [imdbid-tt2560140]/Season 04/Attack on Titan S04E007.mkv", true)]
+    [InlineData("/Anime/Attack on Titan (2013-2023) [imdbid-tt2560140]/Season 04/Attack on Titan S04E007.mkv", true)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack on Titan S04E07.mkv", true)]
+    [InlineData("/Anime/Attack on Titan - 2013-2023/Attack on Titan S04E007.mkv", true)]
+    // Diese Ordner fände der Downloader nicht
+    [InlineData("/Anime/Attack on Titan (2013) [imdbid-tt2560140]/Season 04/Attack on Titan S04E007.mkv", false)]
+    [InlineData("/Anime/Attack on Titan [imdbid-tt0000001]/Season 04/Attack on Titan S04E007.mkv", false)]
+    [InlineData("/Anime/Shingeki no Kyojin/Season 04/Attack on Titan S04E007.mkv", false)]
+    // Und diese Dateien auch nicht
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack On Titan S04E007.mkv", false)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack on Titan S04E7.mkv", false)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack on Titan S04E008.mkv", false)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack on Titan S03E007.mkv", false)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack on Titan S04E007.mp4", false)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack.on.Titan.S04E007.German.1080p.mkv", false)]
+    [InlineData("/Anime/Attack on Titan/Season 04/Attack on Titan S04E007 German.mkv", false)]
+    [InlineData("Attack on Titan S04E007.mkv", false)]
+    [InlineData("", false)]
+    public void NurWasDerDownloaderWiederfindet_WirdErgaenzt(string path, bool expected) =>
+        Assert.Equal(expected, LibraryLookup.IsNamedByDownloader(path, new AwSeries("Attack on Titan", "2013-2023", "tt2560140"), 4, 7));
+
+    [Fact]
+    public void ZeichenDieEinDateinameNichtHabenDarf_FehlenAuchHier()
+    {
+        var series = new AwSeries("Fate/Kaleid Liner: What?", null, null);
+        Assert.True(LibraryLookup.IsNamedByDownloader("/x/FateKaleid Liner What/Season 01/FateKaleid Liner What S01E102.mkv", series, 1, 102));
+        Assert.False(LibraryLookup.IsNamedByDownloader("/x/FateKaleid Liner What [imdbid-tt2904426]/Season 01/FateKaleid Liner What S01E102.mkv", series, 1, 102));
+        Assert.False(LibraryLookup.IsNamedByDownloader("/x/ S01E002.mkv", new AwSeries("?", null, null), 1, 2));
+    }
+
+    [Fact]
+    public void SpracheOhneTon_HatKeineKuerzel()
+    {
+        Assert.Contains("deu", LibraryLookup.AudioCodes("German Dub"));
+        Assert.Empty(LibraryLookup.AudioCodes("German Sub"));
+    }
+
+    [Theory]
+    [InlineData(1429)]
+    [InlineData(312949)]
+    public void NummernOhneAnfrage_SindEindeutig(int tmdb)
+    {
+        Assert.NotEqual(ForwardEntry.IdFor(tmdb, true), ForwardEntry.IdFor(tmdb, false));
+        Assert.Equal((tmdb, tmdb), (ForwardEntry.TmdbIdOf(ForwardEntry.IdFor(tmdb, true)), ForwardEntry.TmdbIdOf(ForwardEntry.IdFor(tmdb, false))));
+    }
+
+    [Fact]
+    public void Auftrag_UeberstehtDasSpeichern()
+    {
+        // Die Änderungszeit der Probe wird später auf den Tick genau verglichen
+        var entry = Entry(ForwardState.Done) with { Audio = new AudioJob("German Dub", "/x/a.mkv", new DateTime(638_712_345_678_901_234, DateTimeKind.Utc), true) };
+        Assert.Equal(entry, JsonSerializer.Deserialize<ForwardEntry>(JsonSerializer.Serialize(entry)));
+    }
+
+    [Fact]
+    public void ProbeGiltErstAlsErgaenzt_WennDieDateiNeuGeschriebenIst()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var before = new DateTime(2026, 12, 1, 20, 15, 30, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(file, before);
+            Assert.False(RequestForwarder.IsRewritten(file, before));
+            Assert.False(RequestForwarder.IsRewritten(file, before.AddSeconds(1.9)));
+            Assert.False(RequestForwarder.IsRewritten(file, null));
+            File.SetLastWriteTimeUtc(file, before.AddMinutes(5));
+            Assert.True(RequestForwarder.IsRewritten(file, before));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+
+        Assert.False(RequestForwarder.IsRewritten(file, DateTime.UnixEpoch));
+    }
+
+    [Fact]
+    public void OffeneAuftraegeBekommenKeineZweiteProbe()
+    {
+        Assert.True((Entry(ForwardState.Sent) with { Jobs = [7] }).IsOpenFor("German Dub"));
+        Assert.True(Entry(ForwardState.Approval).IsOpenFor("German Dub"));
+        Assert.True((Entry(ForwardState.NotFound) with { NextAttempt = DateTime.UtcNow.AddDays(7) }).IsOpenFor("German Dub"));
+        Assert.False(Entry(ForwardState.Done).IsOpenFor("German Dub"));
+        Assert.False(Entry(ForwardState.Error).IsOpenFor("German Dub"));
+        Assert.False(Entry(ForwardState.Approval).IsOpenFor("English Dub"));
+        Assert.False((Entry(ForwardState.Approval) with { Audio = null }).IsOpenFor("German Dub"));
+    }
+
+    private static ForwardEntry Entry(ForwardState state) =>
+        new(-1_000_000_005, DateTime.UtcNow, "Test", null, state, string.Empty, DateTime.UtcNow, Audio: new AudioJob("German Dub"));
+}

@@ -11,7 +11,8 @@ public record RequestDetails(string Title, SeerrTv? Show, SeerrTv? German);
 /// <param name="Seasons">Angefragte Staffeln nach der Zählung von Seerr.</param>
 /// <param name="IsPending">Ob die Anfrage noch nicht genehmigt ist.</param>
 /// <param name="Gaps">Fehlende Folgen je Staffel nach der Zählung in Jellyfin, null bei einer Anfrage.</param>
-public record Order(int TmdbId, IReadOnlySet<int> Seasons, bool IsPending, IReadOnlyDictionary<int, List<int>>? Gaps = null)
+/// <param name="Audio">Gesetzt, wenn die Folgen da sind und nur eine Tonspur fehlt.</param>
+public record Order(int TmdbId, IReadOnlySet<int> Seasons, bool IsPending, IReadOnlyDictionary<int, List<int>>? Gaps = null, AudioJob? Audio = null)
 {
     public static Order From(SeerrRequest request) =>
         new(request.Media.TmdbId, (request.Seasons ?? []).Select(s => s.SeasonNumber).ToHashSet(), request.Status == SeerrRequest.Pending);
@@ -25,6 +26,9 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
 
     /// <summary>Abstand, in dem offene Anfragen noch einmal geprüft werden.</summary>
     public static readonly TimeSpan CheckAgain = TimeSpan.FromHours(24);
+
+    // Eine Synchronfassung kommt oft erst Monate später
+    private static readonly TimeSpan CheckAudioAgain = TimeSpan.FromDays(7);
 
     /// <summary>
     /// Ob in einem Ordner nur Anime liegen. Ist er auch der Standard für SerienStream, liegt dort alles
@@ -103,6 +107,41 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
 
         var seasons = listed.Where(s => !s.AreMovies).ToList();
         var sizes = seasons.Select(s => new SeasonSize(s.SeasonNumber, s.EpisodeCount ?? 0)).ToList();
+        Dictionary<(int Season, int Episode), string?>? files = null;
+        if (order.Audio is { } audio)
+        {
+            var lacking = library.FindWithoutAudio(LibraryLookup.AudioCodes(audio.Language)).Find(s => s.TmdbId == order.TmdbId)?.Files ?? [];
+            if (audio is { Confirmed: false, File: { } sample })
+            {
+                if (IsRewritten(sample, audio.Written))
+                {
+                    // Die Probe selbst hat Jellyfin vielleicht noch nicht neu eingelesen
+                    return lacking.Values.Any(f => f != sample)
+                        ? entry.With(ForwardState.Approval, UserText.Of(TextKey.AudioCheck, Path.GetFileNameWithoutExtension(sample))) with { NextAttempt = null }
+                        : entry.With(ForwardState.Done, UserText.Of(TextKey.AudioComplete)) with { NextAttempt = null };
+                }
+
+                if (entry.State == ForwardState.Done)
+                {
+                    return entry.With(ForwardState.Error, UserText.Of(TextKey.AudioElsewhere)) with { NextAttempt = null };
+                }
+            }
+
+            if (lacking.Count == 0)
+            {
+                return entry.With(ForwardState.Done, UserText.Of(TextKey.AudioComplete)) with { NextAttempt = null };
+            }
+
+            var page = await aniworld.GetSeriesAsync(match.Url, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(page.Title))
+            {
+                throw new ServiceException(UserText.Of(TextKey.NoSeasons, source.Name));
+            }
+
+            files = lacking.ToDictionary(f => f.Key, f => LibraryLookup.IsNamedByDownloader(f.Value, page, f.Key.Season, f.Key.Episode) ? f.Value : null);
+            order = order with { Gaps = files.Keys.GroupBy(f => f.Season, f => f.Episode).ToDictionary(g => g.Key, g => g.ToList()) };
+        }
+
         if (order.Gaps is { } gaps)
         {
             if (entry.Corrected)
@@ -113,7 +152,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             var places = seasons.Where(s => gaps.ContainsKey(s.SeasonNumber))
                 .ToDictionary(s => s, s => (Func<AwEpisode, bool>)(e => gaps[s.SeasonNumber].Contains(e.EpisodeNumber)));
             var around = new OwnedEpisodes(owned.Episodes, link?.Season is null ? SeasonMapper.Compare(tmdb, sizes) : null, true);
-            return await QueueAsync(order, WithTarget(), found, places, 0, around, path?.Id, cancellationToken).ConfigureAwait(false);
+            return await QueueAsync(order, WithTarget(), found, places, 0, around, path?.Id, cancellationToken, files).ConfigureAwait(false);
         }
 
         var ranges = link?.Season is { } only
@@ -160,6 +199,13 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             && ranges.Any(r => r.Season == key.Season && r.Contains(key.Index, sizes.FirstOrDefault(s => s.Number == key.Season)?.Count));
     }
 
+    /// <summary>Ob eine Datei seit der Übergabe neu geschrieben wurde. Manche Laufwerke runden die Zeit auf zwei Sekunden, das zählt nicht.</summary>
+    /// <param name="path">Pfad der Datei.</param>
+    /// <param name="written">Änderungszeit bei der Übergabe.</param>
+    /// <returns>Ob der Downloader sie ergänzt hat.</returns>
+    public static bool IsRewritten(string path, DateTime? written) =>
+        written is { } before && File.Exists(path) && (File.GetLastWriteTimeUtc(path) - before).Duration() > TimeSpan.FromSeconds(2);
+
     // Dieselbe Seite hat mehrere Adressen, deshalb zählt nur, was SeriesLink daraus macht
     private static bool IsSameSeries(string? a, string? b) =>
         SeriesLink.Parse(a)?.Url is { } url && url.Equals(SeriesLink.Parse(b)?.Url, StringComparison.OrdinalIgnoreCase);
@@ -194,6 +240,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         List<int>? Without(List<int>? jobs) => jobs?.Except(stopped).ToList() is { Count: > 0 } rest ? rest : null;
     }
 
+    // files: Dateien, denen nur die Tonspur fehlt. Ohne Pfad, wenn der Downloader sie unter ihrem Namen nicht wiederfände
     private async Task<ForwardEntry> QueueAsync(
         Order order,
         ForwardEntry entry,
@@ -202,11 +249,12 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         int expected,
         OwnedEpisodes owned,
         int? pathId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Dictionary<(int Season, int Episode), string?>? files = null)
     {
         var (source, match) = found;
         var config = Plugin.Instance!.Configuration;
-        string[] languages = [.. new[] { config.Language, config.FallbackLanguage }.Where(l => !string.IsNullOrEmpty(l)).Distinct()];
+        string[] languages = order.Audio is { } wantedAudio ? [wantedAudio.Language] : [.. new[] { config.Language, config.FallbackLanguage }.Where(l => !string.IsNullOrEmpty(l)).Distinct()];
 
         // Erst alles lesen, dann senden: bricht das Lesen ab, ist noch nichts halb eingereiht
         var active = (await aniworld.GetQueueAsync(cancellationToken).ConfigureAwait(false)).Items
@@ -220,7 +268,9 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var unavailable = 0;
         var failed = 0;
         var lost = 0;
+        var renamed = 0;
         UserText? conflict = null;
+        (int Season, AwEpisode Episode, string Language)? sample = null;
         foreach (var (season, isWanted) in wanted)
         {
             var episodes = (await aniworld.GetEpisodesAsync(season.Url, cancellationToken).ConfigureAwait(false))
@@ -239,7 +289,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             {
                 var failures = before.Failed?.GetValueOrDefault(episode.Index) ?? 0;
                 var presence = owned.Find(season.SeasonNumber, episode.Index, episode.EpisodeNumber, episode.Downloaded, before.Sent.Contains(episode.Index));
-                if (presence == Presence.Present)
+                if (presence == Presence.Present && files is null)
                 {
                     present.Add(episode.Index);
                 }
@@ -248,6 +298,11 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
                     // Auch wenn jemand anderes sie eingereiht hat: der Verlauf zeigt dann deren Fortschritt
                     jobs.Add(active[episode.Url].First());
                     sent.Add(episode.Index);
+                }
+                else if (files is not null && (!episode.Downloaded || files[(season.SeasonNumber, episode.EpisodeNumber)] is null))
+                {
+                    // Der Downloader fände diese Datei nicht wieder und legte daneben eine zweite an
+                    renamed++;
                 }
                 else if (presence is Presence.Taken or Presence.Unclear)
                 {
@@ -267,6 +322,13 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
                 }
                 else if (entry.Manual || failures > 0 || !sent.Contains(episode.Index))
                 {
+                    if (order.Audio is { Confirmed: false })
+                    {
+                        // Erst eine einzige Probefolge. Ob gerade eine an der Reihe ist, zeigt sich nach der Schleife
+                        sample ??= (season.SeasonNumber, episode, language);
+                        continue;
+                    }
+
                     load[language].Add(episode.Url);
                     sent.Add(episode.Index);
                 }
@@ -284,6 +346,22 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         {
             // Lieber gar nichts laden als eine andere Staffel überschreiben oder etwas doppelt holen
             return Later(entry with { SeriesUrl = match.Url, Seasons = entry.SeriesUrl == match.Url ? entry.Seasons : null }, ForwardState.Error, conflict);
+        }
+
+        if (files is not null)
+        {
+            // Dazu kommen Folgen, die die Seite gar nicht führt
+            unavailable += files.Count - total;
+
+            // Wurde die letzte Probe abgebrochen, kommt nicht am nächsten Tag von selbst eine andere
+            if (sample is { } next && jobs.Count == 0 && lost == 0)
+            {
+                var file = files[(next.Season, next.Episode.EpisodeNumber)]!;
+                var season = progress[next.Season];
+                load[next.Language].Add(next.Episode.Url);
+                progress[next.Season] = season with { Sent = [.. season.Sent.Append(next.Episode.Index).Distinct().Order()] };
+                entry = entry with { Audio = order.Audio! with { File = file, Written = File.GetLastWriteTimeUtc(file) } };
+            }
         }
 
         var count = load.Values.Sum(l => l.Count);
@@ -333,6 +411,14 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         if (lost > 0)
         {
             return Later(entry, ForwardState.Cancelled, UserText.Of(TextKey.Lost, lost));
+        }
+
+        if (order.Audio is not null)
+        {
+            var (state, text) = renamed > 0 ? (ForwardState.Error, UserText.Of(TextKey.AudioOtherNames, renamed))
+                : unavailable > 0 ? (ForwardState.NotFound, UserText.Of(TextKey.AudioNotYet, unavailable, source.Name, order.Audio.Language))
+                : (ForwardState.Done, UserText.Of(TextKey.AudioComplete));
+            return entry.With(state, text) with { NextAttempt = unavailable > 0 ? DateTime.UtcNow + CheckAudioAgain : null };
         }
 
         if (total == 0 && order.Gaps is { } gaps)
