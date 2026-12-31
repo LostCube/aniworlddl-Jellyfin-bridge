@@ -1,0 +1,128 @@
+using Jellyfin.Plugin.AniworldBridge.Clients;
+using Jellyfin.Plugin.AniworldBridge.Services;
+using MediaBrowser.Common.Api;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Jellyfin.Plugin.AniworldBridge.Api;
+
+/// <summary>Schnittstelle für die Einstellungsseite, nur für Administratoren.</summary>
+[ApiController]
+[Authorize(Policy = Policies.RequiresElevation)]
+[Route("AniworldBridge")]
+public class HistoryController(SeerrClient seerr, AniworldClient aniworld, RequestStore store, SyncService sync) : ControllerBase
+{
+    /// <summary>Verlauf und Zustand.</summary>
+    /// <response code="200">Der aktuelle Stand.</response>
+    /// <returns>Der aktuelle Stand.</returns>
+    [HttpGet("Status")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<object> GetStatus() =>
+        new
+        {
+            sync.LastSync,
+            sync.LastError,
+            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, e.Message, e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
+        };
+
+    /// <summary>Prüft beide Verbindungen mit den gespeicherten Einstellungen.</summary>
+    /// <param name="cancellationToken">Abbruch.</param>
+    /// <response code="200">Ergebnis je Dienst.</response>
+    /// <returns>Ergebnis je Dienst.</returns>
+    [HttpPost("Test")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<object>> Test(CancellationToken cancellationToken)
+    {
+        var seerrResult = Check(async () => $"OK, {(await seerr.GetOpenRequestsAsync(cancellationToken).ConfigureAwait(false)).Count} offene Anfragen");
+        var aniworldResult = Check(async () =>
+        {
+            var ping = await aniworld.PingAsync(cancellationToken).ConfigureAwait(false);
+            return ping.Scope == "read"
+                ? "Der API-Key darf nur lesen. Bitte einen mit Schreibrecht anlegen."
+                : $"OK, Version {ping.Version}";
+        });
+        return new { Seerr = await seerrResult.ConfigureAwait(false), Aniworld = await aniworldResult.ConfigureAwait(false) };
+    }
+
+    /// <summary>Bearbeitet eine Anfrage noch einmal und lädt alles, was fehlt.</summary>
+    /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
+    /// <response code="204">Vorgemerkt.</response>
+    /// <response code="404">Unbekannte Anfrage.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpPost("Retry/{requestId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult Retry(int requestId) => Restart(requestId, entry => entry);
+
+    /// <summary>Genehmigt eine Anfrage in Seerr, danach wird sie weitergegeben.</summary>
+    /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
+    /// <param name="cancellationToken">Abbruch.</param>
+    /// <response code="204">Genehmigt.</response>
+    /// <response code="404">Unbekannte Anfrage.</response>
+    /// <response code="502">Seerr hat die Genehmigung abgelehnt.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpPost("Approve/{requestId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult> Approve(int requestId, CancellationToken cancellationToken)
+    {
+        if (store.Get(requestId) is null)
+        {
+            return NotFound();
+        }
+
+        try
+        {
+            await seerr.ApproveAsync(requestId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ServiceException ex)
+        {
+            return Problem(ex.Message, statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        sync.Wake();
+        return NoContent();
+    }
+
+    /// <summary>Ordnet einer Anfrage von Hand eine Serie oder Staffel zu.</summary>
+    /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
+    /// <param name="body">Der Link, leer für die automatische Suche.</param>
+    /// <response code="204">Übernommen.</response>
+    /// <response code="400">Der Link gehört zu keiner der beiden Seiten.</response>
+    /// <response code="404">Unbekannte Anfrage.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpPost("Link/{requestId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult Link(int requestId, [FromBody] LinkRequest body)
+    {
+        var url = string.IsNullOrWhiteSpace(body.Url) ? null : body.Url.Trim();
+        return url is not null && SeriesLink.Parse(url) is null
+            ? BadRequest()
+            : Restart(requestId, entry => entry with { Link = url });
+    }
+
+    private static async Task<string> Check(Func<Task<string>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (ServiceException ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    private ActionResult Restart(int requestId, Func<ForwardEntry, ForwardEntry> change)
+    {
+        return sync.Restart(requestId, entry => change(entry) with { Manual = true }) ? NoContent() : NotFound();
+    }
+
+    /// <summary>Inhalt von <see cref="Link"/>.</summary>
+    /// <param name="Url">Der eingetragene Link.</param>
+    public record LinkRequest(string? Url);
+}

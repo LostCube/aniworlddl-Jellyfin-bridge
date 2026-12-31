@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "6f0b7c1e-3d5a-4b7e-9a52-1c8e4f7d2a90",
+    "name": "aniworlddl-Jellyfin-bridge",
+    "overview": "Gibt Anfragen aus Seerr an den AniWorld-Downloader weiter.",
+    "description": "Gibt Serien- und Anime-Anfragen aus Seerr automatisch an den AniWorld-Downloader weiter. Nutzer sehen den Fortschritt in Jellyfin und lösen Captchas dort selbst.",
+    "owner": "LostCube",
+    "category": "General",
+    "versions": []
+  }
+]

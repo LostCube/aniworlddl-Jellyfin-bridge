@@ -1,0 +1,284 @@
+<div id="AniworldBridgePage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-linkbutton,emby-select,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <form class="abForm">
+                <h2 class="sectionTitle">aniworlddl-Jellyfin-bridge</h2>
+                <p>Gibt Serien- und Anime-Anfragen aus Seerr automatisch an den AniWorld-Downloader weiter. Gesucht wird immer zuerst auf AniWorld. SerienStream kommt nur für Serien infrage, die es dort nicht gibt und die kein Anime sind.</p>
+
+                <label class="checkboxContainer">
+                    <input is="emby-checkbox" type="checkbox" data-key="Enabled" />
+                    <span>Anfragen weitergeben</span>
+                </label>
+
+                <h3>Seerr</h3>
+                <div class="inputContainer">
+                    <input is="emby-input" type="url" data-key="SeerrUrl" label="Adresse" placeholder="http://192.168.1.10:5055" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="password" autocomplete="off" data-key="SeerrApiKey" label="API-Key" />
+                    <div class="fieldDescription">Steht in Seerr in den Einstellungen unter „Allgemein“.</div>
+                </div>
+
+                <h3>AniWorld-Downloader</h3>
+                <div class="inputContainer">
+                    <input is="emby-input" type="url" data-key="AniworldUrl" label="Adresse" placeholder="http://192.168.1.10:8080" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="password" autocomplete="off" data-key="AniworldApiKey" label="API-Key" />
+                    <div class="fieldDescription">Im Downloader in den Einstellungen unter „API-Schlüssel“ mit „Lesen und herunterladen“ anlegen. Er beginnt mit „awd_“.</div>
+                </div>
+
+                <h3>Genehmigung</h3>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input is="emby-checkbox" type="checkbox" data-key="WaitForApproval" />
+                        <span>Auf Genehmigung warten</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Aus: Anfragen gehen sofort raus, auch wenn sie in Seerr noch ausstehen. An: Jede Anfrage wartet auf deine Genehmigung.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="10000" data-key="ApprovalLimit" label="Genehmigung nötig bei mehr als … Folgen" />
+                    <div class="fieldDescription">Größere Anfragen warten, bis du sie unten oder in Seerr genehmigst. 0 schaltet diese Grenze aus.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input is="emby-checkbox" type="checkbox" data-key="ApproveInSeerr" />
+                        <span>Weitergegebene Anfragen in Seerr genehmigen</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Sonst bleiben sie dort als „ausstehend“ stehen, obwohl sie schon laden.</div>
+                </div>
+
+                <h3>Anzeige in Jellyfin</h3>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input is="emby-checkbox" type="checkbox" data-key="ShowProgress" />
+                        <span>Download-Balken zeigen</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Wer angefragt hat, sieht unten in Jellyfin, wie weit der Download ist. Admins sehen alle Downloads. Während ein Video läuft, erscheint nichts.</div>
+                </div>
+
+                <h3>Captcha</h3>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input is="emby-checkbox" type="checkbox" data-key="AskUsers" />
+                        <span>Nutzer in Jellyfin fragen</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Will eine Seite wissen, ob ein Mensch davor sitzt, erscheint in Jellyfin ein Hinweis. Wer angefragt hat, kann das Captcha dort selbst lösen, am PC oder Handy. Admins können es immer.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input is="emby-checkbox" type="checkbox" data-key="CaptchaForEveryone" />
+                        <span>Jeder darf jedes Captcha lösen</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Der Hinweis erscheint dann bei allen Nutzern. Sie sehen dabei, welche Serie angefragt wurde.</div>
+                </div>
+
+                <h3>Download</h3>
+                <div class="selectContainer">
+                    <select is="emby-select" data-key="Language" label="Sprache">
+                        <option value="German Dub">Deutsch gesprochen (German Dub)</option>
+                        <option value="German Sub">Deutsche Untertitel (German Sub)</option>
+                        <option value="English Dub">Englisch gesprochen (English Dub)</option>
+                        <option value="English Sub">Englische Untertitel (English Sub)</option>
+                    </select>
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" data-key="FallbackLanguage" label="Ersatzsprache">
+                        <option value="">Kein Ersatz, lieber warten</option>
+                        <option value="German Dub">Deutsch gesprochen (German Dub)</option>
+                        <option value="German Sub">Deutsche Untertitel (German Sub)</option>
+                        <option value="English Dub">Englisch gesprochen (English Dub)</option>
+                        <option value="English Sub">Englische Untertitel (English Sub)</option>
+                    </select>
+                    <div class="fieldDescription">Gilt für Staffeln, die es in der ersten Sprache nicht gibt.</div>
+                </div>
+                <div class="selectContainer">
+                    <select is="emby-select" data-key="Provider" label="Hoster">
+                        <option>VOE</option>
+                        <option>Vidmoly</option>
+                        <option>Vidoza</option>
+                        <option>Doodstream</option>
+                        <option>Filemoon</option>
+                        <option>Vidara</option>
+                    </select>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="10" max="3600" data-key="PollSeconds" label="Seerr und Downloads abfragen alle … Sekunden" />
+                </div>
+
+                <button is="emby-button" type="submit" class="raised button-submit block"><span>Speichern</span></button>
+                <button is="emby-button" type="button" class="raised block abTest"><span>Verbindung testen</span></button>
+                <p class="abTestResult" style="white-space: pre-line"></p>
+            </form>
+
+            <h2 class="sectionTitle">Verlauf</h2>
+            <p>Offene Anfragen werden täglich noch einmal geprüft, damit neue Folgen nachkommen. Was du gelöscht oder abgebrochen hast, wird dabei nicht wieder geladen. „Erneut“ lädt alles, was fehlt.</p>
+            <p><span class="abState"></span> <a is="emby-linkbutton" class="button-link abQueue" target="_blank" rel="noopener" hidden>Warteschlange im Downloader öffnen</a></p>
+            <div class="abEntries"></div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        (function () {
+            const pluginId = '6f0b7c1e-3d5a-4b7e-9a52-1c8e4f7d2a90';
+            const page = document.querySelector('#AniworldBridgePage');
+            const labels = {
+                Waiting: 'Wartet', Approval: 'Braucht Genehmigung', Sent: 'Übergeben', Downloading: 'Lädt', Captcha: 'Captcha nötig',
+                Done: 'Fertig', Cancelled: 'Abgebrochen', NotFound: 'Nicht gefunden', Error: 'Fehler', Ignored: 'Übersprungen'
+            };
+            let timer;
+            let editing = false;
+
+            const call = (type, path, body) => ApiClient.ajax({
+                type,
+                url: ApiClient.getUrl('AniworldBridge/' + path),
+                dataType: type === 'GET' || path === 'Test' ? 'json' : undefined,
+                data: body && JSON.stringify(body),
+                contentType: body && 'application/json'
+            });
+            const inputs = () => page.querySelectorAll('[data-key]');
+
+            function showQueueLink(config) {
+                const link = page.querySelector('.abQueue');
+                link.hidden = !/^https?:\/\//i.test(config.AniworldUrl);
+                if (!link.hidden) link.href = config.AniworldUrl.replace(/\/+$/, '') + '/queue';
+            }
+
+            function load() {
+                Dashboard.showLoadingMsg();
+                return ApiClient.getPluginConfiguration(pluginId).then(config => {
+                    inputs().forEach(input => {
+                        const value = config[input.dataset.key];
+                        if (input.type === 'checkbox') input.checked = value; else input.value = value;
+                    });
+                    showQueueLink(config);
+                }).finally(() => Dashboard.hideLoadingMsg());
+            }
+
+            function save() {
+                return ApiClient.getPluginConfiguration(pluginId).then(config => {
+                    inputs().forEach(input => {
+                        const key = input.dataset.key;
+                        if (input.type === 'checkbox') config[key] = input.checked;
+                        else if (input.type === 'number') config[key] = input.value === '' ? config[key] : parseInt(input.value, 10);
+                        else config[key] = input.value.trim();
+                    });
+                    showQueueLink(config);
+                    return ApiClient.updatePluginConfiguration(pluginId, config);
+                });
+            }
+
+            function button(text, onClick) {
+                const element = document.createElement('button');
+                element.type = onClick ? 'button' : 'submit';
+                element.className = 'raised emby-button';
+                element.textContent = text;
+                if (onClick) element.addEventListener('click', onClick);
+                return element;
+            }
+
+            // Solange ein Link eingetragen wird, darf die Aktualisierung das Feld nicht wegnehmen
+            function editLink(row, entry) {
+                if (editing) return;
+                editing = true;
+                const form = document.createElement('form');
+                form.className = 'abLink listItem listItem-border';
+                const body = document.createElement('div');
+                body.className = 'listItemBody';
+                const input = document.createElement('input');
+                input.type = 'url';
+                input.className = 'emby-input';
+                input.value = entry.Link || '';
+                input.placeholder = 'https://aniworld.to/anime/stream/…';
+                input.setAttribute('aria-label', 'Link zu ' + entry.Title);
+                const hint = document.createElement('div');
+                hint.className = 'fieldDescription';
+                hint.textContent = 'Link zur Serie oder zu einer einzelnen Staffel auf AniWorld oder SerienStream. Leer lassen für die automatische Suche.';
+                body.append(input, hint);
+                const close = () => { editing = false; form.remove(); return refresh(); };
+                form.append(body, button('Übernehmen'), button('Abbrechen', close));
+                form.addEventListener('submit', event => {
+                    event.preventDefault();
+                    call('POST', 'Link/' + entry.RequestId, { Url: input.value }).then(close, () => {
+                        hint.textContent = 'Dieser Link passt nicht. Erwartet wird zum Beispiel https://aniworld.to/anime/stream/naruto oder https://serienstream.to/serie/chernobyl/staffel-1.';
+                    });
+                });
+                row.after(form);
+                input.focus();
+            }
+
+            function renderEntry(entry) {
+                // Titel und Namen kommen von außen, deshalb nur textContent und nie innerHTML
+                const row = document.createElement('div');
+                row.className = 'listItem listItem-border';
+                const body = document.createElement('div');
+                body.className = 'listItemBody two-line';
+                const title = document.createElement('div');
+                title.className = 'listItemBodyText';
+                title.textContent = entry.Title + ': ' + (labels[entry.State] || entry.State);
+                const info = document.createElement('div');
+                info.className = 'listItemBodyText secondary';
+                info.style.whiteSpace = 'normal';
+                info.textContent = [
+                    entry.Message,
+                    entry.RequestedBy && 'von ' + entry.RequestedBy,
+                    new Date(entry.Updated).toLocaleString(),
+                    entry.NextAttempt && entry.State !== 'Waiting' && 'nächste Prüfung ' + new Date(entry.NextAttempt).toLocaleString()
+                ].filter(Boolean).join(' · ');
+                body.append(title, info);
+                if (entry.Active && entry.Percent != null) {
+                    const bar = document.createElement('progress');
+                    bar.max = 100;
+                    bar.value = entry.Percent;
+                    bar.style.cssText = 'width: 100%; accent-color: #00a4dc;';
+                    bar.setAttribute('aria-label', 'Fortschritt ' + entry.Percent + ' %');
+                    body.append(bar);
+                }
+                const act = path => () => call('POST', path + '/' + entry.RequestId).then(refresh, async error => {
+                    const problem = await error?.json?.().catch(() => null);
+                    info.textContent = 'Das hat nicht geklappt. ' + (problem?.detail || '');
+                });
+                const solve = () => {
+                    if (window.AniworldBridge) return window.AniworldBridge.openCaptcha(entry.RequestId, entry.Title);
+                    // Ohne das Skript der Oberfläche bleibt die Warteschlange. Das Fenster muss direkt beim Klick aufgehen, sonst sperrt es der Browser.
+                    const queue = page.querySelector('.abQueue');
+                    if (!queue.hidden) window.open(queue.href, '_blank', 'noopener');
+                    if (!entry.Active) return act('Retry')();
+                };
+                row.append(
+                    body,
+                    entry.State === 'Approval' ? button('Genehmigen', act('Approve'))
+                        : entry.State === 'Captcha' ? button('Captcha lösen', solve)
+                        : button('Erneut', act('Retry')),
+                    button('Link', () => editLink(row, entry)));
+                return row;
+            }
+
+            function refresh() {
+                return call('GET', 'Status').then(status => {
+                    page.querySelector('.abState').textContent = status.LastError ? 'Störung: ' + status.LastError
+                        : status.LastSync ? 'Zuletzt abgefragt: ' + new Date(status.LastSync).toLocaleString()
+                        : 'Noch nicht abgefragt.';
+                    if (!editing) page.querySelector('.abEntries').replaceChildren(...status.Entries.map(renderEntry));
+                });
+            }
+
+            page.querySelector('.abForm').addEventListener('submit', event => {
+                event.preventDefault();
+                Dashboard.showLoadingMsg();
+                save().then(Dashboard.processPluginConfigurationUpdateResult);
+            });
+
+            page.querySelector('.abTest').addEventListener('click', () => {
+                const result = page.querySelector('.abTestResult');
+                result.textContent = 'Speichere und teste …';
+                save().then(() => call('POST', 'Test')).then(
+                    r => { result.textContent = 'Seerr: ' + r.Seerr + '\nDownloader: ' + r.Aniworld; },
+                    () => { result.textContent = 'Der Test ist fehlgeschlagen, Details stehen im Jellyfin-Log.'; });
+            });
+
+            page.addEventListener('pageshow', () => { editing = false; load(); refresh(); clearInterval(timer); timer = setInterval(refresh, 5000); });
+            page.addEventListener('pagehide', () => clearInterval(timer));
+        })();
+    </script>
+</div>

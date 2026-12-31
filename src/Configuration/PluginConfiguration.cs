@@ -1,0 +1,47 @@
+using MediaBrowser.Model.Plugins;
+
+namespace Jellyfin.Plugin.AniworldBridge.Configuration;
+
+public class PluginConfiguration : BasePluginConfiguration
+{
+    public bool Enabled { get; set; } = true;
+
+    public string SeerrUrl { get; set; } = string.Empty;
+
+    public string SeerrApiKey { get; set; } = string.Empty;
+
+    public string AniworldUrl { get; set; } = string.Empty;
+
+    public string AniworldApiKey { get; set; } = string.Empty;
+
+    /// <summary>Nur genehmigte Anfragen weitergeben statt jede sofort.</summary>
+    public bool WaitForApproval { get; set; }
+
+    /// <summary>Ausstehende Anfragen mit mehr Folgen brauchen erst eine Genehmigung. 0 heißt keine Grenze.</summary>
+    public int ApprovalLimit { get; set; } = 50;
+
+    /// <summary>Weitergegebene Anfragen in Seerr auf genehmigt setzen.</summary>
+    public bool ApproveInSeerr { get; set; } = true;
+
+    /// <summary>In der Weboberfläche nachfragen, wenn eine Seite wissen will, ob ein Mensch davor sitzt.</summary>
+    public bool AskUsers { get; set; } = true;
+
+    /// <summary>In der Weboberfläche zeigen, wie weit die eigenen Downloads sind.</summary>
+    public bool ShowProgress { get; set; } = true;
+
+    /// <summary>Alle Nutzer dürfen jede Abfrage beantworten, nicht nur wer angefragt hat.</summary>
+    public bool CaptchaForEveryone { get; set; }
+
+    /// <summary>Bevorzugte Sprache, so wie der Downloader sie nennt.</summary>
+    public string Language { get; set; } = "German Dub";
+
+    /// <summary>Ersatz für Staffeln, die es in der bevorzugten Sprache nicht gibt. Leer heißt kein Ersatz.</summary>
+    public string FallbackLanguage { get; set; } = "German Sub";
+
+    public string Provider { get; set; } = "VOE";
+
+    public int PollSeconds { get; set; } = 30;
+
+    public bool IsComplete =>
+        SeerrUrl.Length > 0 && SeerrApiKey.Length > 0 && AniworldUrl.Length > 0 && AniworldApiKey.Length > 0;
+}

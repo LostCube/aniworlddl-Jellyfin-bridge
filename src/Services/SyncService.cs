@@ -1,0 +1,305 @@
+using Jellyfin.Plugin.AniworldBridge.Clients;
+using Jellyfin.Plugin.AniworldBridge.Configuration;
+using MediaBrowser.Model.Plugins;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.AniworldBridge.Services;
+
+/// <summary>Fragt Seerr regelmäßig nach offenen Anfragen, gibt sie weiter und verfolgt die Downloads.</summary>
+public class SyncService(
+    SeerrClient seerr, AniworldClient aniworld, RequestForwarder forwarder, RequestStore store, LibraryRefresher refresher, ILogger<SyncService> logger) : BackgroundService
+{
+    // Für eine Abfrage der Seite sind nur zwei Minuten Zeit, deshalb zählt bei laufenden Aufträgen jede Sekunde
+    private const int SecondsWhileLoading = 10;
+    private readonly SemaphoreSlim _wake = new(0, 1);
+
+    /// <summary>Gets die letzte Störung, null wenn alles läuft.</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>Gets den Zeitpunkt des letzten erfolgreichen Abrufs.</summary>
+    public DateTime? LastSync { get; private set; }
+
+    /// <summary>Gets den Fortschritt laufender Downloads je Anfrage.</summary>
+    public IReadOnlyDictionary<int, DownloadProgress> Progress { get; private set; } = new Dictionary<int, DownloadProgress>();
+
+    public void Wake()
+    {
+        try
+        {
+            _wake.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // Ein Durchlauf ist schon angefordert
+        }
+    }
+
+    /// <summary>Nimmt sich eine Anfrage sofort noch einmal vor.</summary>
+    /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
+    /// <param name="change">Was sich dabei am Stand ändert.</param>
+    /// <returns>Ob es die Anfrage gibt.</returns>
+    public bool Restart(int requestId, Func<ForwardEntry, ForwardEntry> change)
+    {
+        if (store.Get(requestId) is not { } entry)
+        {
+            return false;
+        }
+
+        store.Save(change(entry) with { State = ForwardState.Waiting, Message = "Wird erneut versucht …", NextAttempt = DateTime.UtcNow, Attempts = 0 });
+        Wake();
+        return true;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Der Host wartet sonst mit dem Start, bis hier zum ersten Mal gewartet wird
+        await Task.Yield();
+        Plugin.Instance!.ConfigurationChanged += OnConfigurationChanged;
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var config = Plugin.Instance.Configuration;
+                if (config.Enabled && config.IsComplete)
+                {
+                    await RunOnceAsync(config, stoppingToken).ConfigureAwait(false);
+                }
+
+                var seconds = store.GetAll().Exists(e => e.Jobs is not null) ? SecondsWhileLoading : Math.Clamp(config.PollSeconds, 10, 3600);
+                await _wake.WaitAsync(TimeSpan.FromSeconds(seconds), stoppingToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Jellyfin wird beendet
+        }
+        finally
+        {
+            Plugin.Instance.ConfigurationChanged -= OnConfigurationChanged;
+        }
+    }
+
+    private static ForwardEntry NewEntry(SeerrRequest request) => new(
+        request.Id,
+        request.CreatedAt,
+        $"TMDB {request.Media.TmdbId}",
+        request.RequestedBy?.DisplayName,
+        ForwardState.Waiting,
+        string.Empty,
+        DateTime.UtcNow,
+        UserId: request.RequestedBy?.JellyfinUser);
+
+    /// <summary>Ob eine Anfrage jetzt an der Reihe ist.</summary>
+    private static bool IsDue(ForwardEntry entry, bool pending, PluginConfiguration config)
+    {
+        if (entry.State == ForwardState.Approval)
+        {
+            // Genehmigt, oder die Einstellungen verlangen keine Genehmigung mehr
+            return !pending || (!config.WaitForApproval && (config.ApprovalLimit <= 0 || !(entry.Needed > config.ApprovalLimit)));
+        }
+
+        // Solange noch Aufträge laufen, gibt es nichts nachzusehen
+        return entry.NextAttempt <= DateTime.UtcNow && (entry.Jobs is null || entry.Manual);
+    }
+
+    private void OnConfigurationChanged(object? sender, BasePluginConfiguration configuration) => Wake();
+
+    private async Task RunOnceAsync(PluginConfiguration config, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await TrackDownloadsAsync(cancellationToken).ConfigureAwait(false);
+            var requests = await seerr.GetOpenRequestsAsync(cancellationToken).ConfigureAwait(false);
+            if (store.IsNew)
+            {
+                await RememberExistingAsync(requests, cancellationToken).ConfigureAwait(false);
+            }
+
+            CloseFinished(requests);
+            foreach (var request in requests)
+            {
+                var entry = store.Get(request.Id);
+                if (entry is null || entry.Created != request.CreatedAt)
+                {
+                    entry = NewEntry(request) with { NextAttempt = DateTime.UtcNow };
+                }
+                else if (entry.UserId is null && request.RequestedBy?.JellyfinUser is { } user)
+                {
+                    // Einträge aus älteren Fassungen kennen nur den Namen
+                    entry = entry with { UserId = user };
+                    store.Save(entry);
+                }
+
+                var pending = request.Status == SeerrRequest.Pending;
+                if (!IsDue(entry, pending, config))
+                {
+                    continue;
+                }
+
+                if (pending && config.WaitForApproval)
+                {
+                    if (entry.State == ForwardState.Waiting)
+                    {
+                        store.Save(entry with { State = ForwardState.Approval, Message = "Wartet auf deine Genehmigung.", Needed = null, NextAttempt = null, Updated = DateTime.UtcNow });
+                    }
+
+                    continue;
+                }
+
+                entry = await ProcessAsync(request, entry, cancellationToken).ConfigureAwait(false);
+                if (entry.Attempts > 0)
+                {
+                    // Ein Dienst ist gestört oder bremst: Pause bis zum nächsten Durchlauf statt weiter anzufragen
+                    break;
+                }
+
+                if (pending && config.ApproveInSeerr && entry.State is ForwardState.Sent or ForwardState.Done)
+                {
+                    await ApproveAsync(request, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            LastError = null;
+            LastSync = DateTime.UtcNow;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Dieselbe Störung nur einmal melden, nicht alle 30 Sekunden
+            if (LastError != ex.Message)
+            {
+                logger.LogError(ex, "Durchlauf fehlgeschlagen");
+            }
+
+            LastError = ex.Message;
+        }
+    }
+
+    /// <summary>Beim allerersten Durchlauf soll nicht der ganze Altbestand heruntergeladen werden.</summary>
+    private async Task RememberExistingAsync(List<SeerrRequest> requests, CancellationToken cancellationToken)
+    {
+        var existing = new List<ForwardEntry>();
+        foreach (var request in requests)
+        {
+            var entry = NewEntry(request) with { State = ForwardState.Ignored, Message = "Bestand schon vor der Einrichtung des Plugins. „Erneut“ holt sie nach." };
+            try
+            {
+                entry = entry with { Title = (await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false)).Title };
+            }
+            catch (ServiceException)
+            {
+                // Dann bleibt es bei der TMDB-Nummer, ein fehlender Titel soll die Einrichtung nicht aufhalten
+            }
+
+            existing.Add(entry);
+        }
+
+        store.Save(existing);
+    }
+
+    /// <summary>Holt den Stand laufender Downloads in den Verlauf.</summary>
+    private async Task TrackDownloadsAsync(CancellationToken cancellationToken)
+    {
+        var tracked = store.GetAll().Where(e => e.Jobs is not null).ToList();
+        if (tracked.Count == 0)
+        {
+            Progress = new Dictionary<int, DownloadProgress>();
+            return;
+        }
+
+        var queue = await aniworld.GetQueueAsync(cancellationToken).ConfigureAwait(false);
+        var progress = tracked.ToDictionary(e => e.RequestId, e => DownloadTracker.GetProgress(e, queue));
+        Progress = progress.Where(p => p.Value is not null).ToDictionary(p => p.Key, p => p.Value!);
+        var stopped = new List<AwQueueItem>();
+        foreach (var job in queue.Items.Where(i => i.IsStuckOnCaptcha && tracked.Any(e => e.OwnJobs?.Contains(i.Id) == true)))
+        {
+            try
+            {
+                await aniworld.StopAsync(job.Id, cancellationToken).ConfigureAwait(false);
+                logger.LogWarning("Auftrag {QueueId} angehalten, weil niemand die Abfrage der Seite beantwortet", job.Id);
+                stopped.Add(job);
+            }
+            catch (ServiceException ex)
+            {
+                // Vielleicht ist er gerade von selbst fertig geworden, der nächste Durchlauf sieht es
+                logger.LogWarning(ex, "Auftrag {QueueId} ließ sich nicht anhalten", job.Id);
+            }
+        }
+
+        foreach (var entry in tracked)
+        {
+            var updated = stopped.Exists(j => entry.Jobs!.Contains(j.Id))
+                ? DownloadTracker.Stopped(entry, stopped, DateTime.UtcNow)
+                : DownloadTracker.Update(entry, queue.Items, DateTime.UtcNow);
+            if (updated != entry)
+            {
+                store.Replace(entry, updated with { Updated = DateTime.UtcNow });
+            }
+
+            // Fehlt der Auftrag schon in der Warteschlange, ist unbekannt, wie viel ankam: dann lieber einmal zu viel einlesen
+            refresher.Report(entry.RequestId, entry.Target, progress[entry.RequestId]?.Loaded ?? int.MaxValue, updated.Jobs is null, DateTime.UtcNow);
+        }
+    }
+
+    /// <summary>Hört auf nachzusehen, sobald eine Anfrage in Seerr erledigt, abgelehnt oder gelöscht ist.</summary>
+    private void CloseFinished(List<SeerrRequest> open)
+    {
+        var ids = open.Select(r => r.Id).ToHashSet();
+        var closed = store.GetAll()
+            .Where(e => !ids.Contains(e.RequestId) && (e.NextAttempt is not null || IsUnfinished(e)))
+            .ToList();
+        if (closed.Count > 0)
+        {
+            store.Save(closed.Select(e => IsUnfinished(e)
+                ? e with { State = ForwardState.Ignored, Message = "In Seerr nicht mehr offen.", NextAttempt = null }
+                : e with { NextAttempt = null }));
+        }
+
+        // Laufende Downloads werden noch zu Ende verfolgt
+        static bool IsUnfinished(ForwardEntry e) => e.Jobs is null && e.State is not (ForwardState.Done or ForwardState.Cancelled or ForwardState.Ignored);
+    }
+
+    private async Task ApproveAsync(SeerrRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await seerr.ApproveAsync(request.Id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ServiceException ex)
+        {
+            // Der Download läuft trotzdem, beim nächsten Nachsehen kommt ein neuer Versuch
+            logger.LogWarning(ex, "Anfrage {Id} ließ sich in Seerr nicht genehmigen", request.Id);
+        }
+    }
+
+    private async Task<ForwardEntry> ProcessAsync(SeerrRequest request, ForwardEntry entry, CancellationToken cancellationToken)
+    {
+        // Ein fälliger NextAttempt bleibt stehen, damit es nach einem Absturz mittendrin hier weitergeht
+        var working = entry with { State = ForwardState.Waiting, Message = "Wird gerade bearbeitet …", NextAttempt = DateTime.UtcNow, Updated = DateTime.UtcNow };
+        store.Save(working);
+        try
+        {
+            var details = await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false);
+            entry = entry with { Title = details.Title };
+            entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0, Manual = false };
+            logger.LogInformation("Anfrage {Id} ({Title}): {Message}", request.Id, entry.Title, entry.Message);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Wartezeit verdoppelt sich: 1, 2, 4 ... höchstens 60 Minuten
+            var attempts = entry.Attempts + 1;
+            var delay = TimeSpan.FromMinutes(Math.Min(60, Math.Pow(2, Math.Min(attempts, 7) - 1)));
+            logger.LogWarning(ex, "Anfrage {Id} fehlgeschlagen, neuer Versuch in {Delay}", request.Id, delay);
+            entry = entry with { State = ForwardState.Error, Message = ex.Message, NextAttempt = DateTime.UtcNow + delay, Attempts = attempts };
+        }
+
+        entry = entry with { Updated = DateTime.UtcNow };
+        if (!store.Replace(working, entry) && store.Get(entry.RequestId) is { } changed)
+        {
+            // Währenddessen kam „Erneut“ oder ein Link dazu: das gilt weiter, nur das schon Erledigte wird ergänzt
+            store.Save(changed with { Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs });
+        }
+
+        return entry;
+    }
+}

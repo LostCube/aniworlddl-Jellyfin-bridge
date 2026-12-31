@@ -1,0 +1,179 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Jellyfin.Plugin.AniworldBridge.Services;
+
+[JsonConverter(typeof(JsonStringEnumConverter<ForwardState>))]
+public enum ForwardState
+{
+    /// <summary>Wird gerade bearbeitet oder soll beim nächsten Durchlauf bearbeitet werden.</summary>
+    Waiting,
+
+    /// <summary>Braucht erst eine Genehmigung.</summary>
+    Approval,
+
+    /// <summary>An den Downloader übergeben, steht dort in der Warteschlange.</summary>
+    Sent,
+
+    /// <summary>Der Downloader lädt gerade.</summary>
+    Downloading,
+
+    /// <summary>Der Downloader wartet, bis jemand ein Captcha löst.</summary>
+    Captcha,
+
+    /// <summary>Alles Verfügbare ist da.</summary>
+    Done,
+
+    /// <summary>Im Downloader abgebrochen.</summary>
+    Cancelled,
+
+    /// <summary>In der Quelle nicht (oder noch nicht) vorhanden.</summary>
+    NotFound,
+
+    /// <summary>Etwas hat nicht geklappt, der Grund steht in der Meldung.</summary>
+    Error,
+
+    /// <summary>Wird bewusst nicht weitergegeben, z. B. Filme.</summary>
+    Ignored
+}
+
+/// <summary>Was von einer Staffel der Quelle schon erledigt ist.</summary>
+/// <param name="Language">Sprache, in der die Staffel geladen wird.</param>
+/// <param name="Present">Folgen, die schon einmal vorhanden waren. Fehlen sie später, wurden sie gelöscht.</param>
+/// <param name="Sent">Folgen, die an den Downloader übergeben wurden.</param>
+/// <param name="Failed">Wie oft einzelne Folgen fehlgeschlagen sind.</param>
+public record SeasonProgress(string? Language, List<int> Present, List<int> Sent, Dictionary<int, int>? Failed = null)
+{
+    public static readonly SeasonProgress Empty = new(null, [], []);
+}
+
+/// <summary>Bearbeitungsstand einer Anfrage aus Seerr.</summary>
+/// <param name="RequestId">Nummer in Seerr.</param>
+/// <param name="Created">Erstellzeit in Seerr. Nach einer Neuinstallation von Seerr beginnen die Nummern wieder bei 1, die Zeit unterscheidet sie.</param>
+/// <param name="Title">Titel der Serie.</param>
+/// <param name="RequestedBy">Name, unter dem angefragt wurde.</param>
+/// <param name="State">Zustand.</param>
+/// <param name="Message">Erklärung für den Verlauf.</param>
+/// <param name="Updated">Letzte Bearbeitung.</param>
+/// <param name="NextAttempt">Wann wieder nachgesehen wird, null für nie.</param>
+/// <param name="Attempts">Fehlversuche in Folge, weil ein Dienst nicht antwortet.</param>
+/// <param name="Manual">Von Hand mit „Erneut“ angestoßen: dann zählt nur, was wirklich fehlt.</param>
+/// <param name="SeriesUrl">Zugeordnete Serie der Quelle, auf die sich <paramref name="Seasons"/> bezieht.</param>
+/// <param name="Seasons">Fortschritt je Staffel der Quelle.</param>
+/// <param name="Link">Von Hand eingetragener Link, ersetzt die Suche.</param>
+/// <param name="Jobs">Laufende Aufträge im Downloader, null wenn keine offen sind.</param>
+/// <param name="OwnJobs">Aufträge, die das Plugin selbst angelegt hat. Nur diese darf es anhalten.</param>
+/// <param name="CaptchaJob">Auftrag, bei dem die Seite gerade wissen will, ob ein Mensch davor sitzt.</param>
+/// <param name="UserId">Jellyfin-Konto, das angefragt hat.</param>
+/// <param name="Target">Serie und Ordner in Jellyfin, damit neue Folgen gleich eingelesen werden.</param>
+/// <param name="MoreExpected">Ob noch Folgen erscheinen, die es in der Quelle noch nicht gibt.</param>
+/// <param name="Needed">Anzahl der Folgen, über die im Zustand <see cref="ForwardState.Approval"/> entschieden wird.</param>
+public record ForwardEntry(
+    int RequestId,
+    DateTime Created,
+    string Title,
+    string? RequestedBy,
+    ForwardState State,
+    string Message,
+    DateTime Updated,
+    DateTime? NextAttempt = null,
+    int Attempts = 0,
+    bool Manual = false,
+    string? SeriesUrl = null,
+    Dictionary<int, SeasonProgress>? Seasons = null,
+    string? Link = null,
+    List<int>? Jobs = null,
+    List<int>? OwnJobs = null,
+    int? CaptchaJob = null,
+    Guid? UserId = null,
+    LibraryTarget? Target = null,
+    bool MoreExpected = false,
+    int? Needed = null)
+{
+    /// <summary>Ob jemand den Stand dieser Anfrage sehen darf: wer angefragt hat und Admins.</summary>
+    /// <param name="userId">Das Jellyfin-Konto.</param>
+    /// <param name="isAdmin">Ob es ein Admin ist.</param>
+    /// <returns>Ob es erlaubt ist.</returns>
+    public bool IsVisibleTo(Guid userId, bool isAdmin) =>
+        isAdmin || (UserId is { } owner && owner != Guid.Empty && owner == userId);
+
+    /// <summary>Ob jemand die Abfrage der Seite zu dieser Anfrage beantworten darf.</summary>
+    /// <param name="userId">Das Jellyfin-Konto.</param>
+    /// <param name="isAdmin">Ob es ein Admin ist.</param>
+    /// <param name="everyone">Ob laut Einstellung alle dürfen.</param>
+    /// <returns>Ob es erlaubt ist.</returns>
+    public bool MayAnswerCaptcha(Guid userId, bool isAdmin, bool everyone) =>
+        IsVisibleTo(userId, isAdmin) || (everyone && State == ForwardState.Captcha);
+}
+
+/// <summary>Merkt sich dauerhaft, welche Anfragen schon bearbeitet wurden.</summary>
+public class RequestStore
+{
+    private readonly Lock _lock = new();
+    private Dictionary<int, ForwardEntry>? _entries;
+
+    private static string FilePath => Path.Combine(Plugin.Instance!.DataFolderPath, "requests.json");
+
+    /// <summary>
+    /// Gets a value indicating whether noch nie ein Durchlauf stattgefunden hat. Es zählt nur die Datei:
+    /// die Einstellungsseite liest den Verlauf schon, bevor die Zugangsdaten eingetragen sind.
+    /// </summary>
+    public bool IsNew => !File.Exists(FilePath);
+
+    public ForwardEntry? Get(int requestId)
+    {
+        lock (_lock)
+        {
+            return Load().GetValueOrDefault(requestId);
+        }
+    }
+
+    public List<ForwardEntry> GetAll()
+    {
+        lock (_lock)
+        {
+            return [.. Load().Values.OrderByDescending(e => e.RequestId)];
+        }
+    }
+
+    public void Save(params IEnumerable<ForwardEntry> entries)
+    {
+        lock (_lock)
+        {
+            var all = Load();
+            foreach (var entry in entries)
+            {
+                all[entry.RequestId] = entry;
+            }
+
+            // Erst daneben schreiben, dann tauschen: ein Absturz hinterlässt so keine halbe Datei
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            var temp = FilePath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(all.Values));
+            File.Move(temp, FilePath, true);
+        }
+    }
+
+    /// <summary>Speichert nur, wenn der Eintrag seit dem Lesen nicht über die Einstellungsseite geändert wurde.</summary>
+    /// <param name="read">Der gelesene Eintrag.</param>
+    /// <param name="updated">Der neue Eintrag.</param>
+    /// <returns>Ob gespeichert wurde.</returns>
+    public bool Replace(ForwardEntry read, ForwardEntry updated)
+    {
+        lock (_lock)
+        {
+            if (!ReferenceEquals(Load().GetValueOrDefault(read.RequestId), read))
+            {
+                return false;
+            }
+
+            Save(updated);
+            return true;
+        }
+    }
+
+    private Dictionary<int, ForwardEntry> Load() =>
+        _entries ??= File.Exists(FilePath)
+            ? JsonSerializer.Deserialize<List<ForwardEntry>>(File.ReadAllText(FilePath))!.ToDictionary(e => e.RequestId)
+            : [];
+}
