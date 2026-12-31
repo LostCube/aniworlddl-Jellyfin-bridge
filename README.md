@@ -1,1 +1,1 @@
-# aniworld-Jellyfin-bridge
+# aniworlddl-Jellyfin-bridge
