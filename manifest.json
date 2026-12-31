@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.1.1.0",
+        "changelog": "https://github.com/LostCube/aniworlddl-Jellyfin-bridge/releases/tag/v1.1.1.0",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/LostCube/aniworlddl-Jellyfin-bridge/releases/download/v1.1.1.0/aniworlddl-Jellyfin-bridge_1.1.1.0.zip",
+        "checksum": "aa851197c1dca4b4f8564ed3d73d514a",
+        "timestamp": "2026-12-31T14:16:01Z"
+      },
+      {
         "version": "1.1.0.0",
         "changelog": "https://github.com/LostCube/aniworlddl-Jellyfin-bridge/releases/tag/v1.1.0.0",
         "targetAbi": "12.4.0.0",
