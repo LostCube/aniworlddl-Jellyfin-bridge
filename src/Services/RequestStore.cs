@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AniworldBridge.Services;
 
@@ -107,7 +108,8 @@ public record ForwardEntry(
 }
 
 /// <summary>Merkt sich dauerhaft, welche Anfragen schon bearbeitet wurden.</summary>
-public class RequestStore
+/// <param name="logger">Protokoll.</param>
+public class RequestStore(ILogger<RequestStore> logger)
 {
     private readonly Lock _lock = new();
     private Dictionary<int, ForwardEntry>? _entries;
@@ -119,6 +121,21 @@ public class RequestStore
     /// die Einstellungsseite liest den Verlauf schon, bevor die Zugangsdaten eingetragen sind.
     /// </summary>
     public bool IsNew => !File.Exists(FilePath);
+
+    /// <summary>Liest den gespeicherten Verlauf.</summary>
+    /// <param name="json">Inhalt der Datei.</param>
+    /// <returns>Die Einträge, oder null wenn die Datei beschädigt ist, etwa leer nach einem Stromausfall.</returns>
+    public static Dictionary<int, ForwardEntry>? Read(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<ForwardEntry>>(json)?.ToDictionary(e => e.RequestId);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public ForwardEntry? Get(int requestId)
     {
@@ -172,8 +189,20 @@ public class RequestStore
         }
     }
 
-    private Dictionary<int, ForwardEntry> Load() =>
-        _entries ??= File.Exists(FilePath)
-            ? JsonSerializer.Deserialize<List<ForwardEntry>>(File.ReadAllText(FilePath))!.ToDictionary(e => e.RequestId)
-            : [];
+    private Dictionary<int, ForwardEntry> Load()
+    {
+        if (_entries is null && File.Exists(FilePath))
+        {
+            _entries = Read(File.ReadAllText(FilePath));
+            if (_entries is null)
+            {
+                // Beiseitelegen statt überschreiben. Danach ist es wie beim ersten Start: Offene Anfragen zählen als Altbestand
+                var damaged = FilePath + ".defekt";
+                File.Move(FilePath, damaged, true);
+                logger.LogError("Der Verlauf war beschädigt und liegt jetzt in {File}. Offene Anfragen gelten wieder als Altbestand, „Erneut“ holt sie nach", damaged);
+            }
+        }
+
+        return _entries ??= [];
+    }
 }

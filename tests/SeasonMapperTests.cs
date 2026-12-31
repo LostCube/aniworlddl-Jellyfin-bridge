@@ -79,6 +79,14 @@ public class SeasonMapperTests
     [Fact]
     public void QuelleOhneStaffeln() => Assert.Equal("noch nicht da", Map([1], Seasons(12), []));
 
+    [Theory]
+    // Von 12 Folgen fehlt der Seite eine: Sie zählt 11, die letzte heißt trotzdem 12
+    [InlineData(11, 11, 12, true)]
+    [InlineData(7, 18, 8, false)]
+    [InlineData(7, null, 8, false)]
+    public void Ausschnitt_IstNurAmStaffelendeNachObenOffen(int to, int? count, int index, bool expected) =>
+        Assert.Equal(expected, new SeasonRange(1, 1, to).Contains(index, count));
+
     [Fact]
     public void KleineAbweichungBeiGleicherEinteilung() => Assert.Equal("S3:1-13", Map([3], Seasons(25, 24, 12), Seasons(24, 25, 13)));
 }

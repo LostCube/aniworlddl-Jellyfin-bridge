@@ -54,7 +54,7 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
                 ? config.AskUsers && IsAllowed(e)
                 : config.ShowProgress && e.IsVisibleTo(UserId, IsAdmin) && (e.Jobs is not null || (e.State == ForwardState.Done && e.Updated > recently)))
             .OrderByDescending(e => e.UserId == UserId)
-            .Select(e => new { e.RequestId, e.Title, e.State, e.Message, Mine = e.UserId == UserId, Percent = GetPercent(e) })
+            .Select(e => new { e.RequestId, e.Title, e.State, Message = GetMessage(e), Mine = e.UserId == UserId, Percent = GetPercent(e) })
             .ToList<object>();
     }
 
@@ -68,7 +68,7 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<object> GetState(int requestId) =>
         Find(requestId) is { } entry
-            ? new { entry.State, entry.Message, Active = entry.Jobs is not null, Percent = GetPercent(entry) }
+            ? new { entry.State, Message = GetMessage(entry), Active = entry.Jobs is not null, Percent = GetPercent(entry) }
             : NotFound();
 
     /// <summary>Aktuelles Bild der Abfrage.</summary>
@@ -135,6 +135,10 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
 
     private bool IsAllowed(ForwardEntry entry) =>
         entry.MayAnswerCaptcha(UserId, IsAdmin, Plugin.Instance!.Configuration.CaptchaForEveryone);
+
+    // Die Gründe der Dienste können Pfade und Adressen enthalten, die gehen nur Admins etwas an
+    private string GetMessage(ForwardEntry entry) =>
+        entry.State == ForwardState.Error && !IsAdmin ? "Das hat nicht geklappt. Ein Admin sieht den Grund im Verlauf." : entry.Message;
 
     private int? GetPercent(ForwardEntry entry) =>
         entry.State == ForwardState.Done ? 100 : sync.Progress.GetValueOrDefault(entry.RequestId)?.Percent;

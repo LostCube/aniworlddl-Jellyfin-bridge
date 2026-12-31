@@ -4,7 +4,17 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 public record SeasonSize(int Number, int Count);
 
 /// <summary>Ausschnitt einer Staffel der Quelle: Folge From bis einschließlich To.</summary>
-public record SeasonRange(int Season, int From, int To);
+public record SeasonRange(int Season, int From, int To)
+{
+    /// <summary>
+    /// Ob eine Folge dazugehört. Reicht der Ausschnitt bis ans Ende der Staffel, ist er nach oben offen: Fehlt
+    /// der Quelle mittendrin eine Folge, hat die letzte eine höhere Nummer, als die Staffel Folgen zählt.
+    /// </summary>
+    /// <param name="index">Nummer der Folge ab Staffelbeginn.</param>
+    /// <param name="count">Folgenzahl der ganzen Staffel, null wenn unbekannt.</param>
+    /// <returns>Ob die Folge im Ausschnitt liegt.</returns>
+    public bool Contains(int index, int? count) => index >= From && (index <= To || To >= count);
+}
 
 /// <summary>
 /// Übersetzt Staffelnummern von Seerr (TMDB) in Staffeln der Quelle. Beide teilen Anime oft

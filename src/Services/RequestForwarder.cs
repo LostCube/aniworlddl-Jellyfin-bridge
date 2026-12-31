@@ -15,6 +15,15 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
     /// <summary>Abstand, in dem offene Anfragen noch einmal geprüft werden.</summary>
     public static readonly TimeSpan CheckAgain = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// Ob in einem Ordner nur Anime liegen. Ist er auch der Standard für SerienStream, liegt dort alles
+    /// zusammen und der Ordner sagt nichts über eine Serie aus.
+    /// </summary>
+    /// <param name="path">Der Pfad im Downloader, null wenn die Serie noch fehlt.</param>
+    /// <returns>Ob es ein reiner Anime-Ordner ist.</returns>
+    public static bool IsAnimeFolder(AwPath? path) =>
+        path is not null && path.IsDefaultFor(Source.AniWorld.Key) && !path.IsDefaultFor(Source.SerienStream.Key);
+
     /// <summary>Holt den Titel und die TMDB-Daten zu einer Anfrage.</summary>
     /// <param name="request">Die Anfrage aus Seerr.</param>
     /// <param name="cancellationToken">Abbruch.</param>
@@ -57,7 +66,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         }
 
         // Was im Anime-Ordner liegt, gilt als Anime, auch wenn TMDB es nicht so führt
-        var isAnime = show.IsAnime || home?.IsDefaultFor(Source.AniWorld.Key) == true;
+        var isAnime = show.IsAnime || IsAnimeFolder(home);
 
         // Beim Nachsehen gilt die frühere Zuordnung weiter, nur „Erneut“ sucht neu
         var link = SeriesLink.Parse(entry.Link ?? (entry.Manual ? null : entry.SeriesUrl));
@@ -131,7 +140,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         foreach (var (season, ranges) in wanted)
         {
             var episodes = (await aniworld.GetEpisodesAsync(season.Url, cancellationToken).ConfigureAwait(false))
-                .Where(e => ranges.Any(r => e.Index >= r.From && e.Index <= r.To))
+                .Where(e => ranges.Any(r => r.Contains(e.Index, season.EpisodeCount)))
                 .ToList();
             var before = progress.GetValueOrDefault(season.SeasonNumber, SeasonProgress.Empty);
             var present = new SortedSet<int>(before.Present);
@@ -195,7 +204,8 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         }
 
         var parts = new List<string>();
-        var own = new List<int>();
+        // „Erneut“ während des Ladens findet den eigenen Auftrag wieder. Er bleibt ein eigener, sonst dürfte ihn das Plugin nicht mehr anhalten
+        var own = (entry.OwnJobs ?? []).Where(jobs.Contains).ToList();
         foreach (var (language, urls) in load.Where(l => l.Value.Count > 0))
         {
             var queueId = await aniworld.DownloadAsync(

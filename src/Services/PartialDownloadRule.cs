@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Model.IO;
@@ -8,9 +9,14 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 /// Blendet halbfertige Dateien des Downloaders aus. Jellyfin hält "Titel S01E002.temp_full.seg.hls_video.mp4"
 /// sonst für eine Folge, wenn es die Serie während des Downloads einliest. Jellyfin findet diese Regel von selbst.
 /// </summary>
-public class PartialDownloadRule : IResolverIgnoreRule
+public partial class PartialDownloadRule : IResolverIgnoreRule
 {
-    public static bool IsPartial(string name) => name.Contains(".temp_", StringComparison.Ordinal);
+    public static bool IsPartial(string name) => name.Contains(".temp_", StringComparison.Ordinal) || Unfinished().IsMatch(name);
 
     public bool ShouldIgnore(FileSystemMetadata fileInfo, BaseItem? parent) => !fileInfo.IsDirectory && IsPartial(fileInfo.Name);
+
+    // So heißt eine Folge, während der Downloader sie umwandelt. Nur mit Folgennummer, denn die Regel gilt auch für alle anderen Bibliotheken.
+    // Nur kleingeschrieben wie beim Downloader: "S01E03.Brand.New.mkv" ist eine fertige Folge
+    [GeneratedRegex(@"S\d{2,}E\d{2,}.*\.(?:new|convert|seg)\.[^.]+$")]
+    private static partial Regex Unfinished();
 }

@@ -124,8 +124,8 @@ public record AwPaths(List<AwPath> Paths);
 
 public record AwPath(int Id, string Name, string Path, string? DefaultSites)
 {
-    /// <summary>Gets den Namen des Ordners, z. B. "Serien" bei /app/Serien.</summary>
-    public string Folder => Path.TrimEnd('/').Split('/')[^1];
+    /// <summary>Gets den Namen des Ordners, z. B. "Serien" bei /app/Serien oder D:\Medien\Serien.</summary>
+    public string Folder => Path.TrimEnd('/', '\\').Split('/', '\\')[^1];
 
     public bool IsDefaultFor(string site) =>
         (DefaultSites ?? string.Empty).Split(',', StringSplitOptions.TrimEntries).Contains(site);

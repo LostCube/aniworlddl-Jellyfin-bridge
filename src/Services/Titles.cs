@@ -18,7 +18,7 @@ public static class Titles
     public static List<string> SearchTerms(IReadOnlyCollection<string> titles) =>
     [
         .. titles.Concat(titles.Select(Head)).Concat(titles.Select(FirstWords))
-            .Where(t => t.Length >= 3)
+            .Where(t => t.Length >= 3 || (t.Length == 2 && t.All(char.IsAsciiDigit)))
             .SelectMany(t => new[] { t, t.Replace('\'', '’'), t.Replace('’', '\'') })
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(MaxTerms)
@@ -40,7 +40,11 @@ public static class Titles
     public static bool IsSame(string title, IEnumerable<string> known) =>
         known.Any(k => string.Concat(Fold(k).Split(' ')) == string.Concat(Fold(title).Split(' ')));
 
-    public static bool HasLatin(string title) => title.Any(char.IsAsciiLetter);
+    /// <summary>Ob ein Titel in lateinischer Schrift lesbar ist. Reine Zifferntitel wie "1899" sind es auch.</summary>
+    /// <param name="title">Der Titel.</param>
+    /// <returns>Ob die Seiten ihn so führen könnten.</returns>
+    public static bool HasLatin(string title) =>
+        title.Any(char.IsAsciiLetter) || (title.Any(char.IsAsciiDigit) && !title.Any(char.IsLetter));
 
     /// <summary>Startjahr aus Angaben wie "2023-10-22" oder "2023-2026".</summary>
     /// <param name="text">Datum oder Zeitraum.</param>

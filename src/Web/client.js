@@ -244,6 +244,7 @@
         let running = true;
         let timer = 0;
         let whole = false;
+        let asked = false;
         let answered = false;
 
         const say = message => { if (text.textContent !== message) text.textContent = message; };
@@ -312,6 +313,7 @@
                     const old = image.src;
                     image.src = URL.createObjectURL(await response.blob());
                     if (old) URL.revokeObjectURL(old);
+                    asked = true;
                     frame.hidden = size.hidden = false;
                     again.hidden = progress.bar.hidden = true;
                     say(answered ? 'Die Seite fragt noch einmal nach. Tippe wieder die Häkchen an und dann auf „Weiter“.' : 'Tippe im Bild die Häkchen an und dann auf „Weiter“. Passiert nichts, tippe noch einmal. Du hast zwei Minuten Zeit.');
@@ -338,6 +340,9 @@
             } else if (state.State === 'Captcha' && !state.Active) {
                 say('Die Zeit ist abgelaufen. Du kannst es gleich noch einmal versuchen.');
                 again.hidden = false;
+            } else if (state.State === 'Downloading' && !asked) {
+                // Geschafft ist noch nichts: Die Seite fragt meist erst ein paar Sekunden nach dem Start
+                say(`${state.Message} Fragt die Seite nach einem Captcha, erscheint es hier.`);
             } else if (state.State === 'Downloading' || state.State === 'Done') {
                 answered = true;
                 say(`Geschafft! ${state.Message} Du kannst das Fenster schließen. Fragt die Seite noch einmal, meldet sich Jellyfin wieder.`);

@@ -45,6 +45,7 @@ public static class DownloadTracker
             return entry with { Jobs = null, OwnJobs = null, CaptchaJob = null, NextAttempt = now };
         }
 
+        var isMissingJob = jobs.Count < entry.Jobs!.Count;
         var total = jobs.Sum(j => j.TotalEpisodes);
         if (jobs.Any(j => j.IsActive))
         {
@@ -78,6 +79,12 @@ public static class DownloadTracker
         }
 
         var message = total == 1 ? "1 Folge geladen." : $"{total} Folgen geladen.";
+        if (isMissingJob)
+        {
+            // Ein weiterer Auftrag wurde aus der Warteschlange gelöscht: gleich nachsehen, was davon angekommen ist
+            return entry with { State = ForwardState.Done, Message = message, NextAttempt = now };
+        }
+
         return entry.MoreExpected
             ? entry with { State = ForwardState.Done, Message = message + " Neue kommen automatisch nach." }
             : entry with { State = ForwardState.Done, Message = message, NextAttempt = null };

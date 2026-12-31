@@ -206,6 +206,10 @@ public class DownloadTrackerTests
     [Theory]
     [InlineData("Avatar - Die sieben Häfen S01E009.temp_full.seg.hls_video.mp4", true)]
     [InlineData("Oshi No Ko S01E001.temp_full.mkv", true)]
+    [InlineData("Oshi No Ko S01E001.new.mkv", true)]
+    [InlineData("Oshi No Ko S01E001 [German Dub].convert.mp4", true)]
+    [InlineData("something.new.mkv", false)]
+    [InlineData("New.Girl.S01E03.Brand.New.mkv", false)]
     [InlineData("Avatar - Die sieben Häfen S01E009.mkv", false)]
     [InlineData("Template S01E001.mkv", false)]
     public void HalbfertigeDateien(string name, bool partial) => Assert.Equal(partial, PartialDownloadRule.IsPartial(name));
@@ -257,9 +261,19 @@ public class DownloadTrackerTests
         Assert.Equal(Now, entry.NextAttempt);
     }
 
+    [Fact]
+    public void EinerVonZweiAuftraegenVerschwunden_SiehtSofortNach()
+    {
+        var entry = DownloadTracker.Update(Entry(false, 7, 8), [Job(8, "completed", 2, 2)], Now);
+        Assert.Equal((ForwardState.Done, Now), (entry.State, entry.NextAttempt!.Value));
+        Assert.Null(entry.Jobs);
+    }
+
     [Theory]
     [InlineData("https://aniworld.to/anime/stream/black-clover", "AniWorld", "https://aniworld.to/anime/stream/black-clover", null)]
     [InlineData(" https://www.aniworld.to/anime/stream/black-clover/staffel-5/episode-3?x=1 ", "AniWorld", "https://aniworld.to/anime/stream/black-clover", 5)]
+    [InlineData("https://aniworld.to/anime/black-clover", "AniWorld", "https://aniworld.to/anime/stream/black-clover", null)]
+    [InlineData("https://aniworld.to/anime/black-clover/staffel-5", "AniWorld", "https://aniworld.to/anime/stream/black-clover", 5)]
     [InlineData("https://s.to/serie/stream/chernobyl/staffel-1", "SerienStream", "https://serienstream.to/serie/chernobyl", 1)]
     [InlineData("http://serienstream.to/serie/chernobyl/", "SerienStream", "https://serienstream.to/serie/chernobyl", null)]
     public void Link_WirdErkannt(string text, string source, string url, int? season)
@@ -273,6 +287,8 @@ public class DownloadTrackerTests
     [InlineData(null)]
     [InlineData("naruto")]
     [InlineData("https://aniworld.to/animes")]
+    [InlineData("https://aniworld.to/anime/stream")]
+    [InlineData("https://aniworld.to/anime/stream/")]
     [InlineData("https://example.org/anime/stream/naruto")]
     [InlineData("https://aniworld.to.example.org/anime/stream/naruto")]
     [InlineData("javascript:alert(1)//https://aniworld.to/anime/stream/naruto")]

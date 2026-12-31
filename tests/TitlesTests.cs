@@ -24,6 +24,16 @@ public class TitlesTests
     }
 
     [Theory]
+    [InlineData("1899")]
+    [InlineData("24")]
+    public void ReineZifferntitelWerdenGesucht(string title) => Assert.Equal([title], Titles.SearchTerms([.. new[] { title }.Where(Titles.HasLatin)]));
+
+    [Theory]
+    [InlineData("進撃の巨人")]
+    [InlineData("86―エイティシックス―")]
+    public void FremdeSchriftWirdNichtGesucht(string title) => Assert.False(Titles.HasLatin(title));
+
+    [Theory]
     [InlineData("Pokémon", "Pokemon", true)]
     [InlineData("Dr. STONE", "Dr. Stone", true)]
     [InlineData("Naruto", "Naruto Shippuden", false)]

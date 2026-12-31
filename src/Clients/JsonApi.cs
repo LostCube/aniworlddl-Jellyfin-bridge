@@ -10,13 +10,40 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
 {
     // Eine Staffel mit 50 Folgen braucht im Downloader rund 10 Sekunden, manche haben 200
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(3);
+    private const int MaxReason = 200;
 
     protected abstract (string BaseUrl, string ApiKey) Endpoint { get; }
+
+    /// <summary>Liest aus einer Fehlerantwort den Grund. Er steht in "error", bei Seerr meist in "message".</summary>
+    /// <param name="body">Inhalt der Antwort.</param>
+    /// <returns>Der Grund, oder null wenn keiner genannt ist.</returns>
+    public static string? GetReason(byte[] body)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            return json.RootElement.ValueKind == JsonValueKind.Object ? Shorten(Text("error") ?? Text("message")) : null;
+
+            string? Text(string name) =>
+                json.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
+
+            static string? Shorten(string? text)
+            {
+                var line = text is null ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                return line?.Length > MaxReason ? line[..MaxReason] + "…" : line;
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Kein JSON, oder ein Text mit ungültigen Zeichen
+            return null;
+        }
+    }
 
     protected Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken) =>
         RequestAsync(method, path, body, async (response, token) =>
         {
-            ThrowOnError(response);
+            await ThrowOnErrorAsync(response, token).ConfigureAwait(false);
             return await response.Content.ReadFromJsonAsync<T>(options, token).ConfigureAwait(false)
                 ?? throw new ServiceException($"{serviceName} hat eine leere Antwort geschickt.");
         }, cancellationToken);
@@ -33,16 +60,17 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
                 return null;
             }
 
-            ThrowOnError(response);
+            await ThrowOnErrorAsync(response, token).ConfigureAwait(false);
             return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
         }, cancellationToken);
 
-    private void ThrowOnError(HttpResponseMessage response)
+    private async Task ThrowOnErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         if (!response.IsSuccessStatusCode)
         {
             var hint = (int)response.StatusCode is 401 or 403 ? " (API-Key falsch oder ohne Berechtigung?)" : string.Empty;
-            throw new ServiceException($"{serviceName} antwortet mit HTTP {(int)response.StatusCode}{hint}");
+            var reason = GetReason(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
+            throw new ServiceException($"{serviceName} antwortet mit HTTP {(int)response.StatusCode}{hint}{(reason is null ? string.Empty : $": {reason}")}");
         }
     }
 

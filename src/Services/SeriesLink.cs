@@ -27,6 +27,7 @@ public sealed partial record SeriesLink(Source Source, string Url, int? Season)
             season.Success ? int.Parse(season.Value, CultureInfo.InvariantCulture) : null);
     }
 
-    [GeneratedRegex(@"^https?://(?:www\.)?(?:aniworld\.to/anime/stream/(?<anime>[a-z0-9-]+)|(?:s\.to|serienstream\.(?:to|cx))/serie/(?:stream/)?(?<serie>[a-z0-9-]+))(?:/staffel-(?<season>\d{1,4}))?(?:[/?#].*)?$", RegexOptions.IgnoreCase)]
+    // AniWorld zeigt im Browser /anime/<serie>, der Downloader nennt dieselbe Seite /anime/stream/<serie>
+    [GeneratedRegex(@"^https?://(?:www\.)?(?:aniworld\.to/anime/(?:stream/)?(?!stream(?:[/?#]|$))(?<anime>[a-z0-9-]+)|(?:s\.to|serienstream\.(?:to|cx))/serie/(?:stream/)?(?<serie>[a-z0-9-]+))(?:/staffel-(?<season>\d{1,4}))?(?:[/?#].*)?$", RegexOptions.IgnoreCase)]
     private static partial Regex Pattern();
 }

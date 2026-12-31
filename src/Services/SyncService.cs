@@ -12,6 +12,7 @@ public class SyncService(
 {
     // Für eine Abfrage der Seite sind nur zwei Minuten Zeit, deshalb zählt bei laufenden Aufträgen jede Sekunde
     private const int SecondsWhileLoading = 10;
+    private const int SecondsAfterError = 60;
     private readonly SemaphoreSlim _wake = new(0, 1);
 
     /// <summary>Gets die letzte Störung, null wenn alles läuft.</summary>
@@ -60,13 +61,23 @@ public class SyncService(
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                var config = Plugin.Instance.Configuration;
-                if (config.Enabled && config.IsComplete)
+                // Kein Fehler darf hier nach außen dringen: .NET beendet sonst den ganzen Server
+                var seconds = SecondsAfterError;
+                try
                 {
-                    await RunOnceAsync(config, stoppingToken).ConfigureAwait(false);
+                    var config = Plugin.Instance.Configuration;
+                    if (config.Enabled && config.IsComplete)
+                    {
+                        await RunOnceAsync(config, stoppingToken).ConfigureAwait(false);
+                    }
+
+                    seconds = store.GetAll().Exists(e => e.Jobs is not null) ? SecondsWhileLoading : Math.Clamp(config.PollSeconds, 10, 3600);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    Report(ex);
                 }
 
-                var seconds = store.GetAll().Exists(e => e.Jobs is not null) ? SecondsWhileLoading : Math.Clamp(config.PollSeconds, 10, 3600);
                 await _wake.WaitAsync(TimeSpan.FromSeconds(seconds), stoppingToken).ConfigureAwait(false);
             }
         }
@@ -165,14 +176,19 @@ public class SyncService(
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Dieselbe Störung nur einmal melden, nicht alle 30 Sekunden
-            if (LastError != ex.Message)
-            {
-                logger.LogError(ex, "Durchlauf fehlgeschlagen");
-            }
-
-            LastError = ex.Message;
+            Report(ex);
         }
+    }
+
+    private void Report(Exception ex)
+    {
+        // Dieselbe Störung nur einmal melden, nicht alle 30 Sekunden
+        if (LastError != ex.Message)
+        {
+            logger.LogError(ex, "Durchlauf fehlgeschlagen");
+        }
+
+        LastError = ex.Message;
     }
 
     /// <summary>Beim allerersten Durchlauf soll nicht der ganze Altbestand heruntergeladen werden.</summary>
@@ -281,7 +297,9 @@ public class SyncService(
         {
             var details = await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false);
             entry = entry with { Title = details.Title };
-            entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0, Manual = false };
+            entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0 };
+            // Braucht „Erneut“ erst eine Genehmigung, gilt es danach weiter
+            entry = entry with { Manual = entry.Manual && entry.State == ForwardState.Approval };
             logger.LogInformation("Anfrage {Id} ({Title}): {Message}", request.Id, entry.Title, entry.Message);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -297,7 +315,7 @@ public class SyncService(
         if (!store.Replace(working, entry) && store.Get(entry.RequestId) is { } changed)
         {
             // Währenddessen kam „Erneut“ oder ein Link dazu: das gilt weiter, nur das schon Erledigte wird ergänzt
-            store.Save(changed with { Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs });
+            store.Save(changed with { Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs, OwnJobs = entry.OwnJobs, Target = entry.Target });
         }
 
         return entry;
