@@ -171,7 +171,7 @@ Tested with Jellyfin 12.4, Seerr 3.5.2 and AniWorld-Downloader 5.8.5.
 
 | Jellyfin runs as | Plugin folder |
 |---|---|
-| Docker, Unraid | `plugins` in the folder that is mounted as `/config` in the container |
+| Docker | `plugins` in the folder that is mounted as `/config` in the container |
 | Linux package | `/var/lib/jellyfin/plugins` |
 | Windows | `C:\ProgramData\Jellyfin\Server\plugins` |
 
