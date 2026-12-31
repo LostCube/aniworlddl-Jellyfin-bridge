@@ -70,6 +70,8 @@ public record SeasonProgress(string? Language, List<int> Present, List<int> Sent
 /// <param name="MoreExpected">Ob noch Folgen erscheinen, die es in der Quelle noch nicht gibt.</param>
 /// <param name="Needed">Anzahl der Folgen, über die im Zustand <see cref="ForwardState.Approval"/> entschieden wird.</param>
 /// <param name="Text">Dieselbe Erklärung als Schlüssel mit Werten, damit sie in jeder Sprache erscheinen kann.</param>
+/// <param name="Corrected">Die Zuordnung wurde gerade von Hand geändert: Eigene Aufträge, die nicht mehr dazu passen, werden angehalten.</param>
+/// <param name="Finished">Wann zuletzt ein Download fertig wurde. Die tägliche Prüfung ändert daran nichts.</param>
 public record ForwardEntry(
     int RequestId,
     DateTime Created,
@@ -91,8 +93,16 @@ public record ForwardEntry(
     LibraryTarget? Target = null,
     bool MoreExpected = false,
     int? Needed = null,
-    UserText? Text = null)
+    UserText? Text = null,
+    bool Corrected = false,
+    DateTime? Finished = null)
 {
+    /// <summary>Merkt sich die Zeit, wenn der Eintrag gerade fertig geworden ist.</summary>
+    /// <param name="before">Der Stand davor.</param>
+    /// <returns>Der Eintrag.</returns>
+    public ForwardEntry FinishedSince(ForwardEntry before) =>
+        State == ForwardState.Done && before.State != ForwardState.Done ? this with { Finished = Updated } : this;
+
     /// <summary>Setzt einen neuen Zustand samt Erklärung.</summary>
     /// <param name="state">Der Zustand.</param>
     /// <param name="text">Die Erklärung.</param>

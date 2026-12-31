@@ -92,9 +92,16 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         }
 
         var seasons = listed.Where(s => !s.AreMovies).ToList();
+        var sizes = seasons.Select(s => new SeasonSize(s.SeasonNumber, s.EpisodeCount ?? 0)).ToList();
         var ranges = link?.Season is { } only
             ? [.. seasons.Where(s => s.SeasonNumber == only).Select(s => new SeasonRange(only, 1, int.MaxValue))]
-            : SeasonMapper.Map(requested, tmdb, seasons.Select(s => new SeasonSize(s.SeasonNumber, s.EpisodeCount ?? 0)));
+            : SeasonMapper.Map(requested, tmdb, sizes);
+        if (ranges is not null && (entry.Corrected || !IsSameSeries(entry.SeriesUrl, match.Url)))
+        {
+            entry = await StopOutdatedAsync(
+                entry, url => IsWanted(url, match.Url, ranges, sizes), cancellationToken).ConfigureAwait(false);
+        }
+
         if (ranges is null)
         {
             return Later(entry, ForwardState.Error, UserText.Of(TextKey.SeasonsDiffer, source.Name));
@@ -108,19 +115,69 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var wanted = ranges.GroupBy(r => r.Season).ToDictionary(g => seasons.Find(s => s.SeasonNumber == g.Key)!, g => g.ToList());
         var expected = tmdb.Where(s => requested.Contains(s.Number)).Sum(s => s.Count);
         entry = entry with { Target = path is null ? null : new LibraryTarget(request.Media.TmdbId, show.ExternalIds?.ImdbId, path.Folder) };
-        return await QueueAsync(request, entry, match, wanted, expected, owned.Episodes, path?.Id, cancellationToken).ConfigureAwait(false);
+        // Wer eine Staffel der Seite einträgt, legt damit auch fest, dass deren Nummern gelten
+        var inLibrary = new OwnedEpisodes(owned.Episodes, link?.Season is null ? SeasonMapper.Compare(tmdb, sizes) : null);
+        return await QueueAsync(request, entry, found, wanted, expected, inLibrary, path?.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Ob eine Folge zu dem gehört, was geladen werden soll.</summary>
+    /// <param name="episodeUrl">Adresse der Folge.</param>
+    /// <param name="seriesUrl">Adresse der gewünschten Serie.</param>
+    /// <param name="ranges">Gewünschte Ausschnitte.</param>
+    /// <param name="sizes">Folgenzahlen der Staffeln auf der Seite.</param>
+    /// <returns>Ob sie dazugehört.</returns>
+    public static bool IsWanted(string episodeUrl, string seriesUrl, IEnumerable<SeasonRange> ranges, IEnumerable<SeasonSize> sizes)
+    {
+        var key = EpisodeKey.Parse(episodeUrl);
+        return IsSameSeries(episodeUrl, seriesUrl)
+            && ranges.Any(r => r.Season == key.Season && r.Contains(key.Index, sizes.FirstOrDefault(s => s.Number == key.Season)?.Count));
+    }
+
+    // Dieselbe Seite hat mehrere Adressen, deshalb zählt nur, was SeriesLink daraus macht
+    private static bool IsSameSeries(string? a, string? b) =>
+        SeriesLink.Parse(a)?.Url is { } url && url.Equals(SeriesLink.Parse(b)?.Url, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Hält eigene Aufträge an, die nach einer neuen Zuordnung das Falsche laden.</summary>
+    private async Task<ForwardEntry> StopOutdatedAsync(ForwardEntry entry, Predicate<string> isWanted, CancellationToken cancellationToken)
+    {
+        if (entry.OwnJobs is null)
+        {
+            return entry;
+        }
+
+        var stopped = new List<int>();
+        var queue = await aniworld.GetQueueAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var job in queue.Items.Where(i => i.IsActive && entry.OwnJobs.Contains(i.Id) && !i.EpisodeUrls.TrueForAll(isWanted)))
+        {
+            try
+            {
+                await aniworld.StopAsync(job.Id, cancellationToken).ConfigureAwait(false);
+                logger.LogInformation("{Title}: Stopped job {QueueId} because the assignment was corrected", entry.Title, job.Id);
+                stopped.Add(job.Id);
+            }
+            catch (ServiceException ex)
+            {
+                // Vielleicht ist er gerade von selbst fertig geworden
+                logger.LogWarning(ex, "Could not stop job {QueueId}", job.Id);
+            }
+        }
+
+        return stopped.Count == 0 ? entry : entry with { Jobs = Without(entry.Jobs), OwnJobs = Without(entry.OwnJobs), CaptchaJob = null };
+
+        List<int>? Without(List<int>? jobs) => jobs?.Except(stopped).ToList() is { Count: > 0 } rest ? rest : null;
     }
 
     private async Task<ForwardEntry> QueueAsync(
         SeerrRequest request,
         ForwardEntry entry,
-        AwHit match,
+        SeriesMatch found,
         Dictionary<AwSeason, List<SeasonRange>> wanted,
         int expected,
-        HashSet<(int Season, int Episode)> owned,
+        OwnedEpisodes owned,
         int? pathId,
         CancellationToken cancellationToken)
     {
+        var (source, match) = found;
         var config = Plugin.Instance!.Configuration;
         string[] languages = [.. new[] { config.Language, config.FallbackLanguage }.Where(l => !string.IsNullOrEmpty(l)).Distinct()];
 
@@ -136,6 +193,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var unavailable = 0;
         var failed = 0;
         var lost = 0;
+        UserText? conflict = null;
         foreach (var (season, ranges) in wanted)
         {
             var episodes = (await aniworld.GetEpisodesAsync(season.Url, cancellationToken).ConfigureAwait(false))
@@ -153,7 +211,8 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             foreach (var episode in episodes)
             {
                 var failures = before.Failed?.GetValueOrDefault(episode.Index) ?? 0;
-                if (episode.Downloaded || owned.Contains((season.SeasonNumber, episode.EpisodeNumber)))
+                var presence = owned.Find(season.SeasonNumber, episode.Index, episode.EpisodeNumber, episode.Downloaded, before.Sent.Contains(episode.Index));
+                if (presence == Presence.Present)
                 {
                     present.Add(episode.Index);
                 }
@@ -162,6 +221,10 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
                     // Auch wenn jemand anderes sie eingereiht hat: der Verlauf zeigt dann deren Fortschritt
                     jobs.Add(active[episode.Url].First());
                     sent.Add(episode.Index);
+                }
+                else if (presence is Presence.Taken or Presence.Unclear)
+                {
+                    conflict ??= UserText.Of(presence == Presence.Taken ? TextKey.SeasonTaken : TextKey.SeasonUnclear, source.Name, season.SeasonNumber);
                 }
                 else if (!entry.Manual && present.Contains(episode.Index))
                 {
@@ -188,6 +251,12 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             }
 
             progress[season.SeasonNumber] = new SeasonProgress(language ?? before.Language, [.. present], [.. sent], entry.Manual ? null : before.Failed);
+        }
+
+        if (conflict is not null)
+        {
+            // Lieber gar nichts laden als eine andere Staffel überschreiben oder etwas doppelt holen
+            return Later(entry with { SeriesUrl = match.Url, Seasons = entry.SeriesUrl == match.Url ? entry.Seasons : null }, ForwardState.Error, conflict);
         }
 
         var count = load.Values.Sum(l => l.Count);

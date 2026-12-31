@@ -101,11 +101,13 @@ Set `ANIWORLD_UBLOCK=1` in the downloader's `.env`, otherwise the first tap ofte
 
 #### Series not found or matched to the wrong one
 
-Click "Link" in the history and enter the address of the series. A link ending in `/staffel-5` downloads exactly that season.
+Click "Link" in the history and enter the address of the series. A link ending in `/staffel-5` downloads exactly that season. A wrong download that is still running stops.
 
 #### Seasons are split differently
 
 Seerr counts seasons by TMDB or TheTVDB, the sites often count differently. The plugin converts them if the episode counts match. Otherwise it asks for a link to the season.
+
+If Jellyfin already has a season under the same number that is counted differently, the plugin downloads nothing and explains it in the history. A link to the season, for example ending in `/staffel-3`, tells it which one you mean.
 
 #### Series is in the library twice
 
@@ -241,11 +243,13 @@ Setze in der `.env` des Downloaders `ANIWORLD_UBLOCK=1`, sonst öffnet das erste
 
 #### Serie nicht gefunden oder falsch zugeordnet
 
-Klick im Verlauf auf „Link“ und trag die Adresse der Serie ein. Ein Link mit `/staffel-5` am Ende lädt genau diese Staffel.
+Klick im Verlauf auf „Link“ und trag die Adresse der Serie ein. Ein Link mit `/staffel-5` am Ende lädt genau diese Staffel. Läuft noch ein falscher Download, hält er an.
 
 #### Staffeln sind anders eingeteilt
 
 Seerr zählt nach TMDB oder TheTVDB, die Seiten oft anders. Das Plugin rechnet um, wenn die Folgenzahlen zusammenpassen. Sonst bittet es um einen Link zur Staffel.
+
+Liegt in Jellyfin unter derselben Nummer schon eine anders gezählte Staffel, lädt das Plugin nichts und erklärt es im Verlauf. Ein Link zur Staffel, zum Beispiel mit `/staffel-3` am Ende, legt fest, welche gemeint ist.
 
 #### Serie liegt doppelt in der Bibliothek
 

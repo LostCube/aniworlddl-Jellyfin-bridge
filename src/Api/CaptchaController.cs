@@ -52,7 +52,7 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
         return store.GetAll()
             .Where(e => e.State == ForwardState.Captcha
                 ? config.AskUsers && IsAllowed(e)
-                : config.ShowProgress && e.IsVisibleTo(UserId, IsAdmin) && (e.Jobs is not null || (e.State == ForwardState.Done && e.Updated > recently)))
+                : config.ShowProgress && e.IsVisibleTo(UserId, IsAdmin) && (e.Jobs is not null || (e.State == ForwardState.Done && e.Finished > recently)))
             .OrderByDescending(e => e.UserId == UserId)
             .Select(e => new { e.RequestId, e.Title, e.State, Message = GetMessage(e), Mine = e.UserId == UserId, Percent = GetPercent(e), sync.Progress.GetValueOrDefault(e.RequestId)?.Done, sync.Progress.GetValueOrDefault(e.RequestId)?.Total })
             .ToList<object>();

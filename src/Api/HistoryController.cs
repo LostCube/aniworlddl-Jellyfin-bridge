@@ -100,7 +100,7 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         var url = string.IsNullOrWhiteSpace(body.Url) ? null : body.Url.Trim();
         return url is not null && SeriesLink.Parse(url) is null
             ? BadRequest()
-            : Restart(requestId, entry => entry with { Link = url });
+            : Restart(requestId, entry => entry with { Link = url, Corrected = entry.Corrected || url != entry.Link });
     }
 
     private static async Task<string> Check(Func<Task<UserText>> action)

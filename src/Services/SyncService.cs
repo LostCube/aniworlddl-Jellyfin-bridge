@@ -250,7 +250,7 @@ public class SyncService(
                 : DownloadTracker.Update(entry, queue.Items, DateTime.UtcNow);
             if (updated != entry)
             {
-                store.Replace(entry, updated with { Updated = DateTime.UtcNow });
+                store.Replace(entry, (updated with { Updated = DateTime.UtcNow }).FinishedSince(entry));
             }
 
             // Fehlt der Auftrag schon in der Warteschlange, ist unbekannt, wie viel ankam: dann lieber einmal zu viel einlesen
@@ -291,6 +291,8 @@ public class SyncService(
 
     private async Task<ForwardEntry> ProcessAsync(SeerrRequest request, ForwardEntry entry, CancellationToken cancellationToken)
     {
+        var before = entry;
+
         // Ein fälliger NextAttempt bleibt stehen, damit es nach einem Absturz mittendrin hier weitergeht
         var working = entry.With(ForwardState.Waiting, UserText.Of(TextKey.Working)) with { NextAttempt = DateTime.UtcNow, Updated = DateTime.UtcNow };
         store.Save(working);
@@ -298,7 +300,7 @@ public class SyncService(
         {
             var details = await forwarder.DescribeAsync(request, cancellationToken).ConfigureAwait(false);
             entry = entry with { Title = details.Title };
-            entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0 };
+            entry = await forwarder.ForwardAsync(request, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0, Corrected = false };
             // Braucht „Erneut“ erst eine Genehmigung, gilt es danach weiter
             entry = entry with { Manual = entry.Manual && entry.State == ForwardState.Approval };
             logger.LogInformation("Request {Id} ({Title}): {Message}", request.Id, entry.Title, entry.Message);
@@ -315,7 +317,7 @@ public class SyncService(
             entry = entry with { NextAttempt = DateTime.UtcNow + delay, Attempts = attempts };
         }
 
-        entry = entry with { Updated = DateTime.UtcNow };
+        entry = (entry with { Updated = DateTime.UtcNow }).FinishedSince(before);
         if (!store.Replace(working, entry) && store.Get(entry.RequestId) is { } changed)
         {
             // Währenddessen kam „Erneut“ oder ein Link dazu: das gilt weiter, nur das schon Erledigte wird ergänzt

@@ -33,6 +33,8 @@ public enum TextKey
     AnimeNotFound,
     SeasonNotYet,
     SeasonsDiffer,
+    SeasonTaken,
+    SeasonUnclear,
     WrongFolder,
     AdminSeesReason,
 
@@ -142,6 +144,12 @@ public static class UserTexts
         [TextKey.SeasonsDiffer] = (
             "Seerr and {0} split the seasons differently. Please enter the right season with “Link”.",
             "Seerr und {0} teilen die Staffeln verschieden ein. Bitte trag mit „Link“ die richtige Staffel ein."),
+        [TextKey.SeasonTaken] = (
+            "{0} counts the seasons differently from Seerr. The one you want is season {1} there, but Jellyfin already has a different season under that number. Nothing is downloaded, so that nothing gets mixed up. Please rename the existing episodes the way {0} counts them first.",
+            "{0} zählt die Staffeln anders als Seerr. Gesucht ist dort Staffel {1}, unter dieser Nummer liegt in Jellyfin aber schon eine andere. Damit nichts durcheinandergerät, wird nichts geladen. Benenne die vorhandenen Folgen zuerst nach der Zählung von {0} um."),
+        [TextKey.SeasonUnclear] = (
+            "{0} counts the seasons differently from Seerr, and it is not certain whether Jellyfin already has this one. Nothing is downloaded for now. Use “Link” with the address of the season on {0} to say which one you mean.",
+            "{0} zählt die Staffeln anders als Seerr, und es ist nicht sicher, ob diese schon in Jellyfin liegt. Deshalb wird vorerst nichts geladen. Mit „Link“ und der Adresse der Staffel auf {0} legst du fest, welche gemeint ist."),
         [TextKey.WrongFolder] = (
             "The series is in “{0}”, but the downloader has no path with that name. Nothing is downloaded, so that nothing ends up in the wrong folder.",
             "Die Serie liegt in „{0}“, aber der Downloader hat keinen Pfad mit diesem Namen. Damit nichts im falschen Ordner landet, wird nichts geladen."),

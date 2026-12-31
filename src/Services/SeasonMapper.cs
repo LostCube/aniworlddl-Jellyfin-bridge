@@ -50,8 +50,18 @@ public static class SeasonMapper
             : ByNumber(requested, theirs, ours);
     }
 
+    /// <summary>Stellt die Nummern beider Einteilungen gegenüber.</summary>
+    /// <param name="tmdb">Reguläre Staffeln bei TMDB, ohne Specials.</param>
+    /// <param name="site">Reguläre Staffeln der Quelle, ohne Filme.</param>
+    /// <returns>Der Vergleich, oder null wenn die Folgenzahlen nicht zusammenpassen.</returns>
+    public static SeasonNumbers? Compare(IEnumerable<SeasonSize> tmdb, IEnumerable<SeasonSize> site)
+    {
+        List<SeasonSpan> theirs = Spans(tmdb), ours = Spans(site);
+        return Divides(theirs, ours) || Divides(ours, theirs) ? new SeasonNumbers(theirs, ours) : null;
+    }
+
     /// <summary>Zählt die Folgen über alle Staffeln durch und schneidet den angefragten Bereich aus.</summary>
-    private static List<SeasonRange> ByCounting(IReadOnlySet<int> requested, List<Span> theirs, List<Span> ours) =>
+    private static List<SeasonRange> ByCounting(IReadOnlySet<int> requested, List<SeasonSpan> theirs, List<SeasonSpan> ours) =>
     [
         .. from t in theirs
            where requested.Contains(t.Number)
@@ -65,7 +75,7 @@ public static class SeasonMapper
     ];
 
     /// <summary>Nimmt die gleiche Staffelnummer, aber nur solange die Längen bis dahin zusammenpassen.</summary>
-    private static List<SeasonRange>? ByNumber(IReadOnlySet<int> requested, List<Span> theirs, List<Span> ours)
+    private static List<SeasonRange>? ByNumber(IReadOnlySet<int> requested, List<SeasonSpan> theirs, List<SeasonSpan> ours)
     {
         var ranges = new List<SeasonRange>();
         foreach (var season in requested.Order())
@@ -85,7 +95,7 @@ public static class SeasonMapper
         return ranges;
 
         // Zu kurz zählt nur, wenn die Quelle insgesamt feiner unterteilt. Sonst fehlen ihr bloß Folgen.
-        bool IsDifferent(Span t, Span o) =>
+        bool IsDifferent(SeasonSpan t, SeasonSpan o) =>
             o.Count > (t.Count * 1.25) + 2 || (ours.Count > theirs.Count && o.Count < t.Count * 0.4);
     }
 
@@ -93,7 +103,7 @@ public static class SeasonMapper
     /// Prüft, ob die feine Einteilung die grobe sauber unterteilt. Nur die letzte grobe Staffel
     /// darf an einer anderen Stelle enden, weil sie noch laufen kann.
     /// </summary>
-    private static bool Divides(List<Span> fine, List<Span> coarse)
+    private static bool Divides(List<SeasonSpan> fine, List<SeasonSpan> coarse)
     {
         if (fine.Count == 0 || coarse.Count == 0)
         {
@@ -107,23 +117,17 @@ public static class SeasonMapper
             && (coarse.Count > 1 || ends.Contains(last.End) || fine.Any(f => f.Start <= last.Start && last.End <= f.End));
     }
 
-    private static SeasonRange Whole(Span season) => new(season.Number, 1, season.Count);
+    private static SeasonRange Whole(SeasonSpan season) => new(season.Number, 1, season.Count);
 
-    private static List<Span> Spans(IEnumerable<SeasonSize> seasons)
+    private static List<SeasonSpan> Spans(IEnumerable<SeasonSize> seasons)
     {
-        var spans = new List<Span>();
+        var spans = new List<SeasonSpan>();
         foreach (var season in seasons.Where(s => s.Number > 0 && s.Count > 0).OrderBy(s => s.Number))
         {
             var start = spans.Count == 0 ? 0 : spans[^1].End;
-            spans.Add(new Span(season.Number, start, start + season.Count));
+            spans.Add(new SeasonSpan(season.Number, start, start + season.Count));
         }
 
         return spans;
-    }
-
-    /// <summary>Lage einer Staffel in der durchgezählten Serie: nach Folge Start bis einschließlich End.</summary>
-    private sealed record Span(int Number, int Start, int End)
-    {
-        public int Count => End - Start;
     }
 }
