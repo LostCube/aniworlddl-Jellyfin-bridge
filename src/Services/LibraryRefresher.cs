@@ -4,11 +4,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AniworldBridge.Services;
 
-/// <summary>Wohin ein Auftrag lädt und welche Serie es ist.</summary>
-/// <param name="TmdbId">Nummer bei TMDB.</param>
+/// <summary>Wohin ein Auftrag lädt und welche Serie oder welcher Film es ist.</summary>
+/// <param name="TmdbId">Nummer bei TMDB. Filme und Serien haben dort getrennte Nummern, dieselbe kann beides sein.</param>
 /// <param name="ImdbId">Nummer bei IMDb.</param>
 /// <param name="Folder">Name des Ordners, z. B. "Serien".</param>
-public record LibraryTarget(int TmdbId, string? ImdbId, string Folder);
+/// <param name="IsMovie">Ob es ein Film ist.</param>
+public record LibraryTarget(int TmdbId, string? ImdbId, string Folder, bool IsMovie = false);
 
 /// <summary>
 /// Lässt Jellyfin neue Folgen gleich einlesen und ihre Metadaten holen. Von selbst wartet es,
@@ -53,26 +54,23 @@ public class LibraryRefresher(ILibraryManager libraryManager, LibraryLookup libr
 
     private void Refresh(LibraryTarget target)
     {
-        IReadOnlyList<BaseItem> items = library.FindSeries(target.TmdbId, target.ImdbId);
+        IReadOnlyList<BaseItem> items = target.IsMovie ? [] : library.FindSeries(target.TmdbId, target.ImdbId);
         if (items.Count == 0)
         {
-            // Ist die Serie noch neu, kennt Jellyfin nur den Ordner darüber
-            var locations = libraryManager.GetVirtualFolders()
-                .SelectMany(f => f.Locations)
-                .Where(l => target.Folder.Equals(Path.GetFileName(l.TrimEnd('/', '\\')), StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            // Ist die Serie oder der Film noch neu, kennt Jellyfin nur den Ordner darüber
+            var locations = library.FindRoots(target.Folder);
             items = [.. locations.Select(l => libraryManager.FindByPath(l, true)).OfType<BaseItem>()];
             if (items.Count == 0 && locations.Count > 0)
             {
                 // Für eine bisher leere Bibliothek gibt es noch nicht einmal diesen Eintrag
-                logger.LogInformation("New episodes: Scanning all libraries");
+                logger.LogInformation("New files: Scanning all libraries");
                 libraryManager.QueueLibraryScan();
             }
         }
 
         foreach (var item in items)
         {
-            logger.LogInformation("New episodes: Scanning {Name}", item.Name);
+            logger.LogInformation("New files: Scanning {Name}", item.Name);
             item.ChangedExternally();
         }
     }

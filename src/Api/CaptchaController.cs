@@ -9,8 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.AniworldBridge.Api;
 
 /// <summary>
-/// Lässt angemeldete Nutzer die Abfrage einer Seite beantworten. Sie brauchen dafür weder Adminrechte
-/// noch Zugang zum Downloader. Wer nicht zuständig ist, bekommt überall 404.
+/// Lässt angemeldete Nutzer die Abfrage einer Seite beantworten und die Qualität ihrer Filme wählen. Sie brauchen
+/// dafür weder Adminrechte noch Zugang zum Downloader. Wer nicht zuständig ist, bekommt überall 404.
 /// </summary>
 /// <param name="aniworld">Zugriff auf den Downloader.</param>
 /// <param name="store">Stand der Anfragen.</param>
@@ -50,12 +50,49 @@ public class CaptchaController(AniworldClient aniworld, RequestStore store, Sync
         var config = Plugin.Instance!.Configuration;
         var recently = DateTime.UtcNow - ShowFinished;
         return store.GetAll()
-            .Where(e => e.State == ForwardState.Captcha
-                ? config.AskUsers && IsAllowed(e)
+            .Where(e => e.State == ForwardState.Captcha ? config.AskUsers && IsAllowed(e)
+                : e.State == ForwardState.Choice ? e.AsksForQuality(UserId, IsAdmin, DateTime.UtcNow)
                 : config.ShowProgress && e.IsVisibleTo(UserId, IsAdmin) && (e.Jobs is not null || (e.State == ForwardState.Done && e.Finished > recently)))
             .OrderByDescending(e => e.UserId == UserId)
-            .Select(e => new { e.RequestId, e.Title, e.State, Message = GetMessage(e), Mine = e.UserId == UserId, Percent = GetPercent(e), sync.Progress.GetValueOrDefault(e.RequestId)?.Done, sync.Progress.GetValueOrDefault(e.RequestId)?.Total })
+            .Select(e => new
+            {
+                e.RequestId,
+                e.Title,
+                e.State,
+                Message = GetMessage(e),
+                Mine = e.UserId == UserId,
+                IsMovie = e.Movie is not null,
+                e.RequestedBy,
+                Percent = GetPercent(e),
+                sync.Progress.GetValueOrDefault(e.RequestId)?.Done,
+                sync.Progress.GetValueOrDefault(e.RequestId)?.Total
+            })
             .ToList<object>();
+    }
+
+    /// <summary>Legt fest, ob der Downloader einen Film gleich laden soll oder ob er in guter Qualität gewünscht ist.</summary>
+    /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
+    /// <param name="quality">Die Qualität.</param>
+    /// <response code="204">Übernommen, oder schon entschieden.</response>
+    /// <response code="404">Unbekannt, kein Film oder nicht erlaubt.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpPost("Movie/{requestId:int}/{quality}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult Choose(int requestId, MovieQuality quality)
+    {
+        if (!Enum.IsDefined(quality) || store.Get(requestId) is not { Movie: not null } entry || !entry.IsVisibleTo(UserId, IsAdmin))
+        {
+            return NotFound();
+        }
+
+        // Auch später noch, wenn jemand nicht länger auf die gute Qualität warten will
+        if (entry.State == ForwardState.Choice || entry.Says(TextKey.MovieByHand))
+        {
+            sync.Restart(requestId, e => e with { Movie = e.Movie! with { Quality = quality } });
+        }
+
+        return NoContent();
     }
 
     /// <summary>Stand einer Anfrage.</summary>

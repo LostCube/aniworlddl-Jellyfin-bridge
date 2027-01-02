@@ -49,8 +49,27 @@ public class PluginConfiguration : BasePluginConfiguration
 
     public string Provider { get; set; } = "VOE";
 
+    /// <summary>Was mit Filmanfragen passiert, siehe <see cref="MovieMode"/>.</summary>
+    public string Movies { get; set; } = MovieMode.Off;
+
+    /// <summary>Was fertig geladen und in Jellyfin ist, in Seerr auf „verfügbar“ setzen.</summary>
+    public bool MarkInSeerr { get; set; } = true;
+
     public int PollSeconds { get; set; } = 30;
 
     public bool IsComplete =>
         SeerrUrl.Length > 0 && SeerrApiKey.Length > 0 && AniworldUrl.Length > 0 && AniworldApiKey.Length > 0;
+}
+
+/// <summary>Was mit Filmanfragen passiert.</summary>
+public static class MovieMode
+{
+    /// <summary>Nicht weitergeben.</summary>
+    public const string Off = "Off";
+
+    /// <summary>Jedes Mal fragen, ob der Downloader ihn laden soll oder ob er in guter Qualität kommen soll.</summary>
+    public const string Ask = "Ask";
+
+    /// <summary>Immer über den Downloader laden.</summary>
+    public const string Always = "Always";
 }

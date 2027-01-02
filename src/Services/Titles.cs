@@ -1,10 +1,11 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.AniworldBridge.Services;
 
-/// <summary>Hilfen zum Suchen und Vergleichen von Serientiteln.</summary>
-public static class Titles
+/// <summary>Hilfen zum Suchen und Vergleichen von Titeln.</summary>
+public static partial class Titles
 {
     private const int MaxTerms = 12;
     private static readonly string[] Breaks = [": ", ", ", "! ", "? ", " - ", " – ", " -", " ~"];
@@ -40,6 +41,29 @@ public static class Titles
     public static bool IsSame(string title, IEnumerable<string> known) =>
         known.Any(k => string.Concat(Fold(k).Split(' ')) == string.Concat(Fold(title).Split(' ')));
 
+    /// <summary>Ob zwei Titel denselben Film meinen, auch wenn einer „Film 28“ oder „The Movie“ dazusagt.</summary>
+    /// <param name="title">Titel auf der Seite.</param>
+    /// <param name="known">Bekannte Titel des Films.</param>
+    /// <returns>Ob sie gleich sind. Ohne das Jahr reicht das nicht: Übrig bleibt von „Scary Movie 3“ und „Scary Movie 4“ dasselbe.</returns>
+    public static bool IsSameFilm(string title, IEnumerable<string> known)
+    {
+        var words = Film(title);
+        return words.Length > 0 && known.Any(k => Film(k) == words);
+    }
+
+    /// <summary>Ob alle Wörter eines Titels in einem bekannten Titel stehen, so wie der Name einer Serie im Titel ihres Films.</summary>
+    /// <param name="title">Titel der Serie.</param>
+    /// <param name="known">Bekannte Titel des Films.</param>
+    /// <returns>Ob der Film zu der Serie gehören kann.</returns>
+    public static bool IsPartOf(string title, IEnumerable<string> known) =>
+        Words(title) is { Count: > 0 } words && known.Any(k => words.IsSubsetOf(Words(k)));
+
+    /// <summary>Ein Titel als Name für Ordner und Dateien, „Film: Untertitel“ wird zu „Film - Untertitel“.</summary>
+    /// <param name="title">Der Titel.</param>
+    /// <returns>Der Name ohne Zeichen, die in Dateinamen verboten sind.</returns>
+    public static string FileName(string title) =>
+        Spaces().Replace(ForbiddenInNames().Replace(Colon().Replace(title, " - "), string.Empty), " ").Trim(' ', '.');
+
     /// <summary>Ob ein Titel in lateinischer Schrift lesbar ist. Reine Zifferntitel wie "1899" sind es auch.</summary>
     /// <param name="title">Der Titel.</param>
     /// <returns>Ob die Seiten ihn so führen könnten.</returns>
@@ -58,6 +82,25 @@ public static class Titles
         var cut = Breaks.Select(b => title.IndexOf(b, StringComparison.Ordinal)).Where(i => i > 0).DefaultIfEmpty(title.Length).Min();
         return title[..cut].Trim();
     }
+
+    /// <summary>Was einen Filmtitel ausmacht: ohne Zusätze wie „Film 28“, „The Movie“, „[Movie]“ und ohne „und“.</summary>
+    private static string Film(string title) =>
+        string.Join(' ', FilmWords().Replace(Fold(Tags().Replace(title, " ")), " ").Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    [GeneratedRegex(@"\[[^\]]*\]")]
+    private static partial Regex Tags();
+
+    [GeneratedRegex(@"\b(?:\d{1,3} +(?:film|movie)|(?:(?:the|der) +)?(?:film|movie)(?: +\d{1,3})?|und|and)\b")]
+    private static partial Regex FilmWords();
+
+    [GeneratedRegex(@"\s*:\s+")]
+    private static partial Regex Colon();
+
+    [GeneratedRegex(@"[<>:""/\\|?*]")]
+    private static partial Regex ForbiddenInNames();
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex Spaces();
 
     private static string FirstWords(string title) =>
         string.Join(' ', title.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(3)).TrimEnd(',', ':', '!', '?');

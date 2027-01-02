@@ -45,6 +45,27 @@ public enum TextKey
     AudioComplete,
     AdminSeesReason,
 
+    // Filme. Gibt es zu einem Schlüssel von oben einen mit „Movie“ davor, gilt bei Filmen dieser
+    MovieChoice,
+    MovieByHand,
+    Movie4K,
+    MoviePresent,
+    MovieSpecial,
+    MovieNoFolder,
+    MovieNotFound,
+    MovieNoLanguage,
+    MovieSent,
+    MovieLoading,
+    MovieNeedsHuman,
+    MovieLoaded,
+    MovieReady,
+    MovieNotInLibrary,
+    MovieLooksWrong,
+    MovieCancelledInDownloader,
+    MovieLost,
+    MovieSomeFailed,
+    MovieGaveUp,
+
     // Störungen
     HttpError,
     HttpForbidden,
@@ -58,6 +79,7 @@ public enum TextKey
     // Verbindungstest
     SeerrOk,
     AniworldOk,
+    AniworldOkNoMovieFolder,
     ReadOnlyKey
 }
 
@@ -71,6 +93,10 @@ public sealed record UserText(string Key, string[] Values)
 {
     public static UserText Of(TextKey key, params object[] values) =>
         new(key.ToString(), [.. values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture) ?? string.Empty)]);
+
+    /// <summary>Dieselbe Meldung für einen Film, sonst stünde dort „1 Folge geladen“.</summary>
+    /// <returns>Die Meldung für Filme, oder diese, wenn es keine eigene gibt.</returns>
+    public UserText ForMovie() => Enum.TryParse<TextKey>("Movie" + Key, out var key) ? this with { Key = key.ToString() } : this;
 
     /// <summary>Der fertige Satz.</summary>
     /// <param name="language">"en" oder "de".</param>
@@ -99,7 +125,7 @@ public static class UserTexts
             "Was already there before the plugin was set up. “Retry” picks it up.",
             "Bestand schon vor der Einrichtung des Plugins. „Erneut“ holt sie nach."),
         [TextKey.Closed] = ("No longer open in Seerr.", "In Seerr nicht mehr offen."),
-        [TextKey.MoviesIgnored] = ("Movies are not passed on.", "Filme werden nicht weitergegeben."),
+        [TextKey.MoviesIgnored] = ("Movies are turned off in the settings.", "Filme sind in den Einstellungen ausgeschaltet."),
         [TextKey.WaitsForApproval] = ("Waiting for your approval.", "Wartet auf deine Genehmigung."),
         [TextKey.TooMany] = (
             "{0} episodes at once, that is more than {1}. It starts after your approval.",
@@ -183,6 +209,54 @@ public static class UserTexts
             "That did not work. An admin can see the reason in the history.",
             "Das hat nicht geklappt. Ein Admin sieht den Grund im Verlauf."),
 
+        [TextKey.MovieChoice] = (
+            "Waiting for a choice: streaming quality right away or good quality by hand.",
+            "Wartet auf die Auswahl: gleich in Streaming-Qualität oder von Hand in guter Qualität."),
+        [TextKey.MovieByHand] = (
+            "Wanted in good quality, so the downloader leaves it alone. Please add the movie by hand. Seerr marks it as available once it is in Jellyfin.",
+            "In guter Qualität gewünscht, deshalb lädt ihn der Downloader nicht. Bitte leg den Film von Hand ab. Sobald er in Jellyfin ist, hakt Seerr ihn ab."),
+        [TextKey.Movie4K] = (
+            "Requested in 4K. The downloader does not have that quality, so nothing is passed on.",
+            "In 4K angefragt. Diese Qualität hat der Downloader nicht, deshalb wird nichts weitergegeben."),
+        [TextKey.MoviePresent] = ("Already in Jellyfin.", "Ist schon in Jellyfin."),
+        [TextKey.MovieSpecial] = (
+            "Already in Jellyfin, among the specials of “{0}”.",
+            "Ist schon in Jellyfin, unter den Specials von „{0}“."),
+        [TextKey.MovieNoFolder] = (
+            "The downloader has no folder for movies yet. Please add your movie folder there under “Custom Paths” and make it the default for FilmPalast, MegaKino and Filmo.",
+            "Der Downloader hat noch keinen Ordner für Filme. Trag dort deinen Filmordner unter „Eigene Pfade“ ein und mach ihn zum Standard für FilmPalast, MegaKino und Filmo."),
+        [TextKey.MovieNotFound] = (
+            "Not found on any of the movie sites. Use “Link” to assign the movie yourself.",
+            "Auf keiner der Filmseiten gefunden. Mit „Link“ kannst du den Film selbst zuordnen."),
+        [TextKey.MovieNoLanguage] = (
+            "The movie is not available in one of your languages yet.",
+            "Den Film gibt es noch nicht in einer gewünschten Sprache."),
+        [TextKey.MovieSent] = ("Sent to the downloader ({1}).", "An den Downloader übergeben ({1})."),
+        [TextKey.MovieLoading] = ("The movie is downloading.", "Der Film lädt gerade."),
+        [TextKey.MovieNeedsHuman] = (
+            "{1} wants a confirmation by hand. Click “Solve captcha” when you have a moment.",
+            "{1} verlangt eine Bestätigung von Hand. Klick auf „Captcha lösen“, wenn du gerade Zeit hast."),
+        [TextKey.MovieLoaded] = ("Downloaded, Jellyfin is adding the movie.", "Geladen, Jellyfin liest den Film gerade ein."),
+        [TextKey.MovieReady] = ("Downloaded and in Jellyfin.", "Geladen und in Jellyfin angekommen."),
+        [TextKey.MovieNotInLibrary] = (
+            "Downloaded, but the movie did not show up in Jellyfin. Does the folder “{0}” belong to a movie library?",
+            "Geladen, aber in Jellyfin ist der Film nicht aufgetaucht. Gehört der Ordner „{0}“ zu einer Filmbibliothek?"),
+        [TextKey.MovieLooksWrong] = (
+            "The file runs for {0} minutes, but according to TMDB the movie takes {1}. It is probably incomplete or a different movie. Delete it in Jellyfin, then “Link” lets you pick another page.",
+            "Die Datei läuft {0} Minuten, der Film dauert laut TMDB aber {1}. Vermutlich ist sie unvollständig oder ein anderer Film. Lösch sie in Jellyfin, danach kannst du mit „Link“ eine andere Seite wählen."),
+        [TextKey.MovieCancelledInDownloader] = (
+            "Cancelled in the downloader. “Retry” downloads the movie.",
+            "Im Downloader abgebrochen. „Erneut“ lädt den Film."),
+        [TextKey.MovieLost] = (
+            "The movie was sent but did not arrive, it was probably cancelled. “Retry” downloads it again.",
+            "Der übergebene Film ist nicht angekommen, vermutlich abgebrochen. „Erneut“ lädt ihn noch einmal."),
+        [TextKey.MovieSomeFailed] = (
+            "The download failed, the downloader has the details.",
+            "Der Download ist fehlgeschlagen, Details stehen im Downloader."),
+        [TextKey.MovieGaveUp] = (
+            "The download failed {1} times. Please check the downloader.",
+            "Der Film ließ sich {1}-mal nicht laden. Bitte im Downloader nachsehen."),
+
         // Der letzte Wert ist leer oder ": " und der Grund, den der Dienst nennt
         [TextKey.HttpError] = ("{0} answers with HTTP {1}{2}", "{0} antwortet mit HTTP {1}{2}"),
         [TextKey.HttpForbidden] = (
@@ -201,6 +275,9 @@ public static class UserTexts
 
         [TextKey.SeerrOk] = ("OK, 1 open request|OK, {0} open requests", "OK, 1 offene Anfrage|OK, {0} offene Anfragen"),
         [TextKey.AniworldOk] = ("OK, version {0}", "OK, Version {0}"),
+        [TextKey.AniworldOkNoMovieFolder] = (
+            "OK, version {0}. Movies still need a folder there that is the default for FilmPalast, MegaKino and Filmo.",
+            "OK, Version {0}. Für Filme fehlt dort noch ein Ordner, der Standard für FilmPalast, MegaKino und Filmo ist."),
         [TextKey.ReadOnlyKey] = (
             "The API key is read-only. Please create one with write access.",
             "Der API-Key darf nur lesen. Bitte einen mit Schreibrecht anlegen.")

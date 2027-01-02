@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Jellyfin.Plugin.AniworldBridge.Clients;
+using Jellyfin.Plugin.AniworldBridge.Configuration;
 using Jellyfin.Plugin.AniworldBridge.Services;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
@@ -24,7 +25,23 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         {
             sync.LastSync,
             sync.LastError,
-            Entries = store.GetAll().Take(100).Select(e => new { e.RequestId, e.Title, e.RequestedBy, e.State, Message = e.GetMessage(), e.Updated, e.NextAttempt, Link = e.Link ?? e.SeriesUrl, Active = e.Jobs is not null, IsGap = e.Gaps is not null && e.Audio is null, IsAudio = e.Audio is not null, sync.Progress.GetValueOrDefault(e.RequestId)?.Percent })
+            Entries = store.GetAll().Where(e => !e.Hidden).Take(100).Select(e => new
+            {
+                e.RequestId,
+                e.Title,
+                e.RequestedBy,
+                e.State,
+                Message = e.GetMessage(),
+                e.Updated,
+                e.NextAttempt,
+                Link = e.Link ?? e.SeriesUrl,
+                Active = e.Jobs is not null,
+                IsGap = e.Gaps is not null && e.Audio is null,
+                IsAudio = e.Audio is not null,
+                IsMovie = e.Movie is not null,
+                IsByHand = e.Says(TextKey.MovieByHand),
+                sync.Progress.GetValueOrDefault(e.RequestId)?.Percent
+            })
         };
 
     /// <summary>Prüft beide Verbindungen mit den gespeicherten Einstellungen.</summary>
@@ -39,7 +56,14 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         var aniworldResult = Check(async () =>
         {
             var ping = await aniworld.PingAsync(cancellationToken).ConfigureAwait(false);
-            return ping.Scope == "read" ? UserText.Of(TextKey.ReadOnlyKey) : UserText.Of(TextKey.AniworldOk, ping.Version ?? "?");
+            if (ping.Scope == "read")
+            {
+                return UserText.Of(TextKey.ReadOnlyKey);
+            }
+
+            var isReady = Plugin.Instance!.Configuration.Movies == MovieMode.Off
+                || MovieForwarder.FindFolder(await aniworld.GetPathsAsync(cancellationToken).ConfigureAwait(false)) is not null;
+            return UserText.Of(isReady ? TextKey.AniworldOk : TextKey.AniworldOkNoMovieFolder, ping.Version ?? "?");
         });
         return new { Seerr = await seerrResult.ConfigureAwait(false), Aniworld = await aniworldResult.ConfigureAwait(false) };
     }
@@ -96,11 +120,50 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
         return NoContent();
     }
 
-    /// <summary>Ordnet einer Anfrage von Hand eine Serie oder Staffel zu.</summary>
+    /// <summary>Löscht einen Eintrag aus dem Verlauf. Die Anfrage in Seerr und alle Dateien bleiben.</summary>
+    /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
+    /// <param name="cancellationToken">Abbruch.</param>
+    /// <response code="204">Gelöscht.</response>
+    /// <response code="404">Unbekannte Anfrage.</response>
+    /// <response code="409">Der Download läuft noch.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpDelete("History/{requestId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult> Delete(int requestId, CancellationToken cancellationToken)
+    {
+        if (store.Get(requestId) is not { } entry)
+        {
+            return NotFound();
+        }
+
+        if (entry.Jobs is not null)
+        {
+            return Conflict();
+        }
+
+        await sync.DeleteAsync([entry], cancellationToken).ConfigureAwait(false);
+        return NoContent();
+    }
+
+    /// <summary>Löscht alles aus dem Verlauf, was erledigt ist. Woran das Plugin noch arbeitet und was eine Antwort braucht, bleibt stehen.</summary>
+    /// <param name="cancellationToken">Abbruch.</param>
+    /// <response code="204">Gelöscht.</response>
+    /// <returns>Kein Inhalt.</returns>
+    [HttpDelete("History")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<ActionResult> Clear(CancellationToken cancellationToken)
+    {
+        await sync.DeleteAsync(store.GetAll().Where(e => e.Hidden || e.IsSettled), cancellationToken).ConfigureAwait(false);
+        return NoContent();
+    }
+
+    /// <summary>Ordnet einer Anfrage von Hand eine Serie, eine Staffel oder einen Film zu.</summary>
     /// <param name="requestId">Nummer der Anfrage in Seerr.</param>
     /// <param name="body">Der Link, leer für die automatische Suche.</param>
     /// <response code="204">Übernommen.</response>
-    /// <response code="400">Der Link gehört zu keiner der beiden Seiten.</response>
+    /// <response code="400">Der Link gehört zu keiner der Seiten, oder er führt zu einer Serie statt zu einem Film.</response>
     /// <response code="404">Unbekannte Anfrage.</response>
     /// <returns>Kein Inhalt.</returns>
     [HttpPost("Link/{requestId:int}")]
@@ -110,7 +173,8 @@ public class HistoryController(SeerrClient seerr, AniworldClient aniworld, Reque
     public ActionResult Link(int requestId, [FromBody] LinkRequest body)
     {
         var url = string.IsNullOrWhiteSpace(body.Url) ? null : body.Url.Trim();
-        return url is not null && SeriesLink.Parse(url) is null
+        var isMovie = store.Get(requestId)?.Movie is not null;
+        return url is not null && (isMovie ? MovieLink.Parse(url) is null : SeriesLink.Parse(url) is null)
             ? BadRequest()
             : Restart(requestId, entry => entry with { Link = url, Corrected = entry.Corrected || url != entry.Link });
     }

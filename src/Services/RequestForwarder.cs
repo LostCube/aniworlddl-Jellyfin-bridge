@@ -3,25 +3,29 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AniworldBridge.Services;
 
-/// <summary>Titel und TMDB-Daten zu einer Anfrage. Bei Filmen gibt es nur den Titel.</summary>
-public record RequestDetails(string Title, SeerrTv? Show, SeerrTv? German);
+/// <summary>Titel und TMDB-Daten zu einer Anfrage, entweder die einer Serie oder die eines Films.</summary>
+public record RequestDetails(string Title, SeerrTv? Show, SeerrTv? German, MovieDetails? Movie = null);
 
 /// <summary>Was geladen werden soll: ganze Staffeln aus einer Anfrage oder einzelne Folgen, die in Jellyfin fehlen.</summary>
 /// <param name="TmdbId">Nummer der Serie bei TMDB.</param>
 /// <param name="Seasons">Angefragte Staffeln nach der Zählung von Seerr.</param>
 /// <param name="IsPending">Ob die Anfrage noch nicht genehmigt ist.</param>
 /// <param name="Gaps">Fehlende Folgen je Staffel nach der Zählung in Jellyfin, null bei einer Anfrage.</param>
-public record Order(int TmdbId, IReadOnlySet<int> Seasons, bool IsPending, IReadOnlyDictionary<int, List<int>>? Gaps = null)
+/// <param name="IsMovie">Ob es ein Film ist.</param>
+/// <param name="Is4k">Ob in 4K angefragt wurde.</param>
+public record Order(
+    int TmdbId, IReadOnlySet<int> Seasons, bool IsPending, IReadOnlyDictionary<int, List<int>>? Gaps = null, bool IsMovie = false, bool Is4k = false)
 {
     public static Order From(SeerrRequest request) =>
-        new(request.Media.TmdbId, (request.Seasons ?? []).Select(s => s.SeasonNumber).ToHashSet(), request.Status == SeerrRequest.Pending);
+        new(request.Media.TmdbId, (request.Seasons ?? []).Select(s => s.SeasonNumber).ToHashSet(), request.Status == SeerrRequest.Pending, null, request.IsMovie, request.Is4k);
 }
 
 /// <summary>Übersetzt eine einzelne Seerr-Anfrage in Downloads.</summary>
-public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, SeriesFinder finder, LibraryLookup library, AudioFinisher finisher, ILogger<RequestForwarder> logger)
+public class RequestForwarder(
+    SeerrClient seerr, AniworldClient aniworld, SeriesFinder finder, LibraryLookup library, AudioFinisher finisher, MovieForwarder movies, ILogger<RequestForwarder> logger)
 {
     // Danach muss sich jemand den Fehler im Downloader ansehen
-    private const int MaxFailures = 3;
+    public const int MaxFailures = 3;
 
     /// <summary>Abstand, in dem offene Anfragen noch einmal geprüft werden.</summary>
     public static readonly TimeSpan CheckAgain = TimeSpan.FromHours(24);
@@ -47,16 +51,23 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
     {
         if (!isSeries)
         {
-            var movie = await seerr.GetMovieAsync(id, UserTexts.Language, cancellationToken).ConfigureAwait(false);
-            return new RequestDetails(movie.Title ?? $"TMDB {id}", null, null);
+            var english = await seerr.GetMovieAsync(id, "en", cancellationToken).ConfigureAwait(false);
+            var translated = await seerr.GetMovieAsync(id, "de", cancellationToken).ConfigureAwait(false);
+            var name = ChooseTitle(id, english.Title, translated.Title);
+            return new RequestDetails(name, null, null, new MovieDetails(
+                id,
+                name,
+                // Die Filmseiten sind deutsch
+                [.. new[] { translated.Title, english.Title, english.OriginalTitle }.OfType<string>().Where(Titles.HasLatin).Distinct()],
+                Titles.Year(english.ReleaseDate),
+                english.Runtime,
+                english.ExternalIds?.ImdbId,
+                english.IsAnime));
         }
 
         var show = await seerr.GetTvAsync(id, "en", cancellationToken).ConfigureAwait(false);
         var german = await seerr.GetTvAsync(id, "de", cancellationToken).ConfigureAwait(false);
-        // Ohne deutsche Übersetzung liefert TMDB den Originaltitel, oft in japanischer Schrift
-        string?[] names = UserTexts.Language == UserTexts.German ? [german.Name, show.Name] : [show.Name, german.Name];
-        var title = names.OfType<string>().FirstOrDefault(Titles.HasLatin) ?? names[0] ?? $"TMDB {id}";
-        return new RequestDetails(title, show, german);
+        return new RequestDetails(ChooseTitle(id, show.Name, german.Name), show, german);
     }
 
     /// <summary>Bearbeitet eine Anfrage und liefert ihren neuen Stand.</summary>
@@ -69,7 +80,7 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
     {
         if (details is not { Show: { } show, German: { } german })
         {
-            return entry.With(ForwardState.Ignored, UserText.Of(TextKey.MoviesIgnored)) with { NextAttempt = null };
+            return await movies.ForwardAsync(details.Movie!, order.Is4k, entry, cancellationToken).ConfigureAwait(false);
         }
 
         var owned = library.Find(order.TmdbId, show.ExternalIds?.ImdbId);
@@ -199,6 +210,13 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
         var key = EpisodeKey.Parse(episodeUrl);
         return IsSameSeries(episodeUrl, seriesUrl)
             && ranges.Any(r => r.Season == key.Season && r.Contains(key.Index, sizes.FirstOrDefault(s => s.Number == key.Season)?.Count));
+    }
+
+    /// <summary>Der Titel in der eingestellten Sprache. Ohne Übersetzung liefert TMDB den Originaltitel, oft in japanischer Schrift.</summary>
+    private static string ChooseTitle(int id, string? english, string? german)
+    {
+        string?[] names = UserTexts.Language == UserTexts.German ? [german, english] : [english, german];
+        return names.OfType<string>().FirstOrDefault(Titles.HasLatin) ?? names[0] ?? $"TMDB {id}";
     }
 
     // Dieselbe Seite hat mehrere Adressen, deshalb zählt nur, was SeriesLink daraus macht
@@ -444,6 +462,6 @@ public class RequestForwarder(SeerrClient seerr, AniworldClient aniworld, Series
             : entry.With(ForwardState.Done, UserText.Of(TextKey.Complete)) with { NextAttempt = null };
     }
 
-    private static ForwardEntry Later(ForwardEntry entry, ForwardState state, UserText text) =>
+    public static ForwardEntry Later(ForwardEntry entry, ForwardState state, UserText text) =>
         entry.With(state, text) with { NextAttempt = DateTime.UtcNow + CheckAgain };
 }

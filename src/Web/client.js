@@ -1,5 +1,5 @@
-/* Zeigt in der Jellyfin-Oberfläche, wie weit die eigenen Downloads sind, und fragt nach, wenn eine Seite
-   wissen will, ob ein Mensch davor sitzt. Das Bild dafür kommt aus dem Browser des Downloaders, Klicks gehen dorthin zurück. */
+/* Zeigt in der Jellyfin-Oberfläche, wie weit die eigenen Downloads sind, fragt bei Filmen nach der Qualität und meldet sich,
+   wenn eine Seite wissen will, ob ein Mensch davor sitzt. Das Bild dafür kommt aus dem Browser des Downloaders, Klicks gehen dorthin zurück. */
 (function () {
     'use strict';
     if (window.AniworldBridge) return;
@@ -31,6 +31,7 @@
         .abCaptcha [hidden] { display: none !important; }
         .abBanner { position: fixed; z-index: 100000; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(32rem, calc(100vw - 1.5rem)); padding: 1rem; border: 1px solid #00a4dc; border-radius: 8px; background: #1c1c1c; box-shadow: 0 6px 30px rgba(0, 0, 0, .6); }
         .abBanner p { margin: 0 0 .8rem; }
+        .abBanner p.abNote { margin-top: -.5rem; color: #ccc; font-size: 14px; }
         .abRow { display: flex; flex-wrap: wrap; gap: .6rem; }
         .abView { position: fixed; z-index: 100001; inset: 0; display: flex; overflow: auto; padding: .75rem; background: rgba(0, 0, 0, .8); }
         .abPanel { width: min(38rem, 100%); margin: auto; padding: 1rem; border-radius: 8px; background: #1c1c1c; }
@@ -132,6 +133,7 @@
         if (item.State === 'Captcha') return t('waiting for captcha', 'wartet auf Captcha');
         if (item.State !== 'Downloading' || !item.Total) return t('waiting', 'wartet noch');
         const percent = item.Percent ?? 0;
+        if (item.IsMovie) return t(`${percent}%`, `${percent} %`);
         return t(`${item.Done} of ${item.Total} · ${percent}%`, `${item.Done} von ${item.Total} · ${percent} %`);
     }
 
@@ -183,22 +185,52 @@
         banner = null;
     }
 
+    // Worum es gehen kann: ein Captcha oder die Qualität eines Films
+    const questions = {
+        Captcha: item => ({
+            lines: [item.Mine
+                ? t(`Your request “${item.Title}” is waiting: The site wants to know whether you are human.`, `Deine Anfrage „${item.Title}“ wartet: Die Seite will wissen, ob ein Mensch davor sitzt.`)
+                : t(`The request “${item.Title}” is waiting: The site wants to know whether you are human.`, `Die Anfrage „${item.Title}“ wartet: Die Seite will wissen, ob ein Mensch davor sitzt.`)],
+            buttons: [button(t('Solve captcha', 'Captcha lösen'), () => openFor(item), true)]
+        }),
+        Choice: item => ({
+            lines: [
+                item.Mine
+                    ? t(`Which quality would you like for “${item.Title}”?`, `In welcher Qualität möchtest du „${item.Title}“?`)
+                    : t(`Which quality should “${item.Title}” come in? Requested by ${item.RequestedBy ?? '?'}.`, `In welcher Qualität soll „${item.Title}“ kommen? Angefragt von ${item.RequestedBy ?? '?'}.`),
+                t('Streaming quality downloads right away. Good quality is added by hand, that takes longer.', 'Streaming-Qualität lädt sofort. Gute Qualität wird von Hand besorgt, das dauert länger.')
+            ],
+            buttons: [
+                button(t('Streaming quality', 'Streaming-Qualität'), event => choose(item, 'Streaming', event), true),
+                button(t('Good quality', 'Gute Qualität'), event => choose(item, 'Good', event))
+            ]
+        })
+    };
+
+    const questionOf = item => `${item.RequestId}:${item.State}`;
+
+    async function choose(item, quality, event) {
+        // Kein zweiter Klick, solange der erste unterwegs ist
+        event.target.parentNode.querySelectorAll('button').forEach(node => { node.disabled = true; });
+        const response = await call(`Movie/${item.RequestId}/${quality}`, 'POST').catch(() => null);
+        // Bis das Plugin sie bearbeitet hat, soll die Frage nicht noch einmal kommen
+        if (response?.ok) later.set(questionOf(item), Date.now() + 60000);
+        hideBanner();
+        check();
+    }
+
     function showBanner(item) {
-        if (banner?.dataset.id === String(item.RequestId)) return;
+        const id = questionOf(item);
+        if (banner?.dataset.id === id) return;
         hideBanner();
         addStyle();
+        const { lines, buttons } = questions[item.State](item);
         banner = element('div', 'abCaptcha abBanner');
-        banner.dataset.id = item.RequestId;
+        banner.dataset.id = id;
         banner.setAttribute('role', 'status');
         const row = element('div', 'abRow');
-        row.append(
-            button(t('Solve captcha', 'Captcha lösen'), () => openFor(item), true),
-            button(t('Later', 'Später'), () => { later.set(item.RequestId, Date.now() + LATER); hideBanner(); check(); }));
-        banner.append(
-            element('p', '', item.Mine
-                ? t(`Your request “${item.Title}” is waiting: The site wants to know whether you are human.`, `Deine Anfrage „${item.Title}“ wartet: Die Seite will wissen, ob ein Mensch davor sitzt.`)
-                : t(`The request “${item.Title}” is waiting: The site wants to know whether you are human.`, `Die Anfrage „${item.Title}“ wartet: Die Seite will wissen, ob ein Mensch davor sitzt.`)),
-            row);
+        row.append(...buttons, button(t('Later', 'Später'), () => { later.set(id, Date.now() + LATER); hideBanner(); check(); }));
+        banner.append(...lines.map((line, index) => element('p', index ? 'abNote' : '', line)), row);
         document.body.append(banner);
     }
 
@@ -215,13 +247,15 @@
         if (!response?.ok) return;
         const items = await response.json();
         if (closeView) return;
-        const asking = items.find(item => item.State === 'Captcha' && !(later.get(item.RequestId) > Date.now()));
+        // Captchas zuerst, die laufen ab
+        const waiting = items.filter(item => questions[item.State] && !(later.get(questionOf(item)) > Date.now()));
+        const asking = waiting.find(item => item.State === 'Captcha') ?? waiting[0];
         if (asking) {
             hideStrip();
             showBanner(asking);
         } else {
             hideBanner();
-            showStrip(items);
+            showStrip(items.filter(item => item.State !== 'Choice'));
         }
     }
 

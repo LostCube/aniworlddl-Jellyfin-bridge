@@ -60,6 +60,47 @@ public static class SeasonMapper
         return Divides(theirs, ours) || Divides(ours, theirs) ? new SeasonNumbers(theirs, ours) : null;
     }
 
+    /// <summary>
+    /// Welche Staffeln bei TMDB vollständig in Jellyfin liegen, wenn dort wie auf der Seite gezählt wird. Seerr vergleicht
+    /// nur gleiche Nummern: Staffel 1 von „Oshi no Ko“ hat bei TMDB 35 Folgen, auf AniWorld sind das drei Staffeln.
+    /// </summary>
+    /// <param name="owned">Folgen in Jellyfin als Paare aus Staffel und Folge.</param>
+    /// <param name="aired">Reguläre Staffeln bei TMDB mit so vielen Folgen, wie schon gelaufen sind.</param>
+    /// <param name="site">Reguläre Staffeln der Quelle, ohne Filme.</param>
+    /// <returns>Die Nummern der vollständigen Staffeln nach der Zählung von TMDB.</returns>
+    public static List<int> Covered(IReadOnlySet<(int Season, int Episode)> owned, IEnumerable<SeasonSize> aired, IEnumerable<SeasonSize> site)
+    {
+        List<SeasonSpan> theirs = Spans(aired), ours = Spans(site);
+        // Führt TMDB nur eine Staffel, gehört alles auf der Seite dazu, auch wenn die Zahlen nicht ganz stimmen
+        var isAligned = theirs.Count == 1 || Divides(theirs, ours) || Divides(ours, theirs);
+        if (isAligned && new SeasonNumbers(theirs, ours).Detect(owned) == Numbering.Tmdb)
+        {
+            // Dann zählt Jellyfin wie Seerr, und Seerr sieht es selbst
+            return [];
+        }
+
+        return [.. theirs.Where(t => IsCovered(t)).Select(t => t.Number)];
+
+        bool IsCovered(SeasonSpan t)
+        {
+            // Die letzte TMDB-Staffel ist nach oben offen, die Quelle kann schon weiter sein
+            var end = t == theirs[^1] ? int.MaxValue : t.End;
+            var parts = isAligned
+                ? ours.Select(o => (Season: o, From: Math.Max(t.Start, o.Start) - o.Start + 1, To: Math.Min(end, o.End) - o.Start)).Where(p => p.From <= p.To).ToList()
+                : ours.Where(o => o.Number == t.Number && !IsDifferent(t, o, theirs, ours)).Select(o => (Season: o, From: 1, To: o.Count)).ToList();
+
+            // TMDB zählt manchmal eine Zusammenfassung mit, die Seite nicht
+            var listed = parts.Sum(p => p.To - p.From + 1);
+            return parts.Count > 0
+                && (t.Count - listed <= 1 || listed * 10 >= t.Count * 9)
+                && parts.All(p => HasAll(p.Season, p.From, p.To));
+        }
+
+        // Manche Serien sind in Jellyfin über alle Staffeln durchgezählt, dann passt nur die Anzahl
+        bool HasAll(SeasonSpan season, int from, int to) =>
+            owned.Count(o => o.Season == season.Number) >= season.Count || Enumerable.Range(from, to - from + 1).All(e => owned.Contains((season.Number, e)));
+    }
+
     /// <summary>Zählt die Folgen über alle Staffeln durch und schneidet den angefragten Bereich aus.</summary>
     private static List<SeasonRange> ByCounting(IReadOnlySet<int> requested, List<SeasonSpan> theirs, List<SeasonSpan> ours) =>
     [
@@ -81,7 +122,7 @@ public static class SeasonMapper
         foreach (var season in requested.Order())
         {
             // Ist schon eine Staffel davor ganz anders lang, bedeutet auch diese Nummer etwas anderes
-            if (theirs.Any(t => t.Number <= season && ours.Find(o => o.Number == t.Number) is { } o && IsDifferent(t, o)))
+            if (theirs.Any(t => t.Number <= season && ours.Find(o => o.Number == t.Number) is { } o && IsDifferent(t, o, theirs, ours)))
             {
                 return null;
             }
@@ -93,11 +134,12 @@ public static class SeasonMapper
         }
 
         return ranges;
-
-        // Zu kurz zählt nur, wenn die Quelle insgesamt feiner unterteilt. Sonst fehlen ihr bloß Folgen.
-        bool IsDifferent(SeasonSpan t, SeasonSpan o) =>
-            o.Count > (t.Count * 1.25) + 2 || (ours.Count > theirs.Count && o.Count < t.Count * 0.4);
     }
+
+    /// <summary>Ob zwei Staffeln mit gleicher Nummer wohl nicht dasselbe enthalten.</summary>
+    private static bool IsDifferent(SeasonSpan t, SeasonSpan o, List<SeasonSpan> theirs, List<SeasonSpan> ours) =>
+        // Zu kurz zählt nur, wenn die Quelle insgesamt feiner unterteilt. Sonst fehlen ihr bloß Folgen.
+        o.Count > (t.Count * 1.25) + 2 || (ours.Count > theirs.Count && o.Count < t.Count * 0.4);
 
     /// <summary>
     /// Prüft, ob die feine Einteilung die grobe sauber unterteilt. Nur die letzte grobe Staffel

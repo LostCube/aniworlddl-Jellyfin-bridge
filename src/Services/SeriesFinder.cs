@@ -8,6 +8,15 @@ public sealed record Source(string Key, string Name)
     public static readonly Source AniWorld = new("aniworld", "AniWorld");
 
     public static readonly Source SerienStream = new("sto", "SerienStream");
+
+    public static readonly Source FilmPalast = new("filmpalast", "FilmPalast");
+
+    public static readonly Source MegaKino = new("megakino", "MegaKino");
+
+    public static readonly Source Filmo = new("filmo", "Filmo");
+
+    /// <summary>Die Filmseiten in der Reihenfolge, in der gesucht wird.</summary>
+    public static readonly IReadOnlyList<Source> Movies = [FilmPalast, MegaKino, Filmo];
 }
 
 /// <summary>Eine gefundene Serie und die Seite, auf der sie steht.</summary>

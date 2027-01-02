@@ -18,6 +18,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<LibraryRefresher>();
         serviceCollection.AddSingleton<AudioFinisher>();
         serviceCollection.AddSingleton<SeriesFinder>();
+        serviceCollection.AddSingleton<MovieFinder>();
+        serviceCollection.AddSingleton<MovieFiles>();
+        serviceCollection.AddSingleton<MovieForwarder>();
+        serviceCollection.AddSingleton<SeerrMarker>();
         serviceCollection.AddSingleton<RequestStore>();
         serviceCollection.AddSingleton<RequestForwarder>();
         serviceCollection.AddSingleton<SyncService>();

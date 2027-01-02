@@ -15,8 +15,8 @@ public partial class PartialDownloadRule : IResolverIgnoreRule
 
     public bool ShouldIgnore(FileSystemMetadata fileInfo, BaseItem? parent) => !fileInfo.IsDirectory && IsPartial(fileInfo.Name);
 
-    // So heißt eine Folge, während der Downloader sie umwandelt. Nur mit Folgennummer, denn die Regel gilt auch für alle anderen Bibliotheken.
-    // Nur kleingeschrieben wie beim Downloader: "S01E03.Brand.New.mkv" ist eine fertige Folge
-    [GeneratedRegex(@"S\d{2,}E\d{2,}.*\.(?:new|convert|seg)\.[^.]+$")]
+    // So heißt eine Folge oder ein Film, während der Downloader die Datei umwandelt. Nur mit Folgennummer oder Jahr, denn die Regel gilt auch
+    // für alle anderen Bibliotheken. Nur kleingeschrieben wie beim Downloader: "S01E03.Brand.New.mkv" ist eine fertige Folge
+    [GeneratedRegex(@"(?:S\d{2,}E\d{2,}.*|\(\d{4}\))\.(?:new|convert|seg)\.[^.]+$")]
     private static partial Regex Unfinished();
 }

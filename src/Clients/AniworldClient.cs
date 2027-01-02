@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.AniworldBridge.Clients;
 
@@ -56,7 +58,17 @@ public record AwSearch(List<AwHit> Results);
 
 public record AwHit(string Title, string Url);
 
-public record AwSeries(string? Title, string? ReleaseYear, string? Imdb);
+/// <summary>Angaben zu einer Serie oder einem Film. Das Jahr ist bei Serien ein Text wie "2023-2026", bei Filmen oft eine Zahl.</summary>
+public record AwSeries(string? Title, [property: JsonConverter(typeof(TextOrNumber))] string? ReleaseYear, string? Imdb);
+
+/// <summary>Liest einen Wert, der mal als Text und mal als Zahl kommt.</summary>
+public class TextOrNumber : JsonConverter<string?>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.Number ? reader.GetDouble().ToString(CultureInfo.InvariantCulture) : reader.GetString();
+
+    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options) => writer.WriteStringValue(value);
+}
 
 public record AwSeasons(List<AwSeason> Seasons);
 
@@ -65,7 +77,7 @@ public record AwSeason(string Url, int SeasonNumber, int? EpisodeCount, bool Are
 public record AwEpisodes(List<AwEpisode> Episodes);
 
 /// <summary>Eine Folge. EpisodeNumber kann über die ganze Serie durchgezählt sein, Index zählt immer ab Staffelbeginn.</summary>
-public record AwEpisode(string Url, int EpisodeNumber, bool Downloaded, List<string> AvailableLanguages)
+public record AwEpisode(string Url, int EpisodeNumber, bool Downloaded, List<string> AvailableLanguages, string? TitleDe = null, string? TitleEn = null)
 {
     public int Index => EpisodeKey.Parse(Url).Index;
 }
@@ -76,7 +88,16 @@ public record AwQueue(List<AwQueueItem> Items, AwFileProgress? FfmpegProgress = 
 public record AwFileProgress(double Percent, bool Active);
 
 /// <summary>Ein Auftrag im Downloader. Episodes und Errors enthalten selbst JSON: Listen aus Adressen oder Objekten mit "url".</summary>
-public record AwQueueItem(int Id, string Status, int TotalEpisodes, int CurrentEpisode, string? Episodes, string? Errors, string? CaptchaUrl)
+public record AwQueueItem(
+    int Id,
+    string Status,
+    int TotalEpisodes,
+    int CurrentEpisode,
+    string? Episodes,
+    string? Errors,
+    string? CaptchaUrl,
+    string? SeriesUrl = null,
+    string? CompletedAt = null)
 {
     public bool IsActive => Status is "queued" or "running";
 

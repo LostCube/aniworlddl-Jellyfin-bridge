@@ -8,7 +8,15 @@ namespace Jellyfin.Plugin.AniworldBridge.Services;
 
 /// <summary>Fragt Seerr regelmäßig nach offenen Anfragen, gibt sie weiter und verfolgt die Downloads.</summary>
 public class SyncService(
-    SeerrClient seerr, AniworldClient aniworld, RequestForwarder forwarder, RequestStore store, LibraryRefresher refresher, AudioFinisher finisher, ILogger<SyncService> logger) : BackgroundService
+    SeerrClient seerr,
+    AniworldClient aniworld,
+    RequestForwarder forwarder,
+    RequestStore store,
+    LibraryRefresher refresher,
+    AudioFinisher finisher,
+    MovieFiles movieFiles,
+    SeerrMarker marker,
+    ILogger<SyncService> logger) : BackgroundService
 {
     // Für eine Abfrage der Seite sind nur zwei Minuten Zeit, deshalb zählt bei laufenden Aufträgen jede Sekunde
     private const int SecondsWhileLoading = 10;
@@ -78,6 +86,47 @@ public class SyncService(
         return Add(series.TmdbId, series.Title, series.Files.Keys.GroupBy(f => f.Season, f => f.Episode).ToDictionary(g => g.Key, g => g.Order().ToList()), audio, userId);
     }
 
+    /// <summary>
+    /// Löscht Einträge aus dem Verlauf. Zu einer Anfrage, die es in Seerr noch gibt, bleibt der Stand unsichtbar
+    /// erhalten: Sonst wäre sie neu, und alles käme noch einmal, auch was jemand absichtlich gelöscht hat.
+    /// </summary>
+    /// <param name="entries">Die Einträge. Laufende Downloads bleiben stehen.</param>
+    /// <param name="cancellationToken">Abbruch.</param>
+    /// <returns>Die laufende Arbeit.</returns>
+    public async Task DeleteAsync(IEnumerable<ForwardEntry> entries, CancellationToken cancellationToken)
+    {
+        var gone = new List<int>();
+        foreach (var entry in entries.Where(e => e.Jobs is null))
+        {
+            if (entry.RequestId < 0 || await IsGoneAsync(entry).ConfigureAwait(false))
+            {
+                gone.Add(entry.RequestId);
+            }
+            else if (!entry.Hidden)
+            {
+                store.Replace(entry, entry with { Hidden = true });
+            }
+        }
+
+        if (gone.Count > 0)
+        {
+            store.Remove(gone);
+        }
+
+        async Task<bool> IsGoneAsync(ForwardEntry entry)
+        {
+            try
+            {
+                return await FindRequestAsync(entry, cancellationToken).ConfigureAwait(false) is null;
+            }
+            catch (ServiceException)
+            {
+                // Im Zweifel behalten
+                return false;
+            }
+        }
+    }
+
     private bool Add(int tmdbId, string title, Dictionary<int, List<int>> seasons, AudioJob? audio, Guid userId)
     {
         if (store.IsNew)
@@ -144,11 +193,20 @@ public class SyncService(
         ForwardState.Waiting,
         string.Empty,
         DateTime.UtcNow,
-        UserId: request.RequestedBy?.JellyfinUser);
+        UserId: request.RequestedBy?.JellyfinUser,
+        Movie: request.IsMovie ? new MovieJob() : null,
+        TmdbId: request.Media.TmdbId);
 
     /// <summary>Ob eine Anfrage jetzt an der Reihe ist.</summary>
     private static bool IsDue(ForwardEntry entry, bool pending, PluginConfiguration config)
     {
+        if ((entry.State == ForwardState.Ignored && entry.Says(TextKey.MoviesIgnored) && config.Movies != MovieMode.Off)
+            || (entry.State == ForwardState.Choice && config.Movies != MovieMode.Ask))
+        {
+            // Die Einstellung für Filme wurde geändert
+            return true;
+        }
+
         if (entry.State == ForwardState.Approval)
         {
             // Genehmigt, oder die Einstellungen verlangen keine Genehmigung mehr
@@ -172,7 +230,7 @@ public class SyncService(
                 await RememberExistingAsync(requests, cancellationToken).ConfigureAwait(false);
             }
 
-            CloseFinished(requests);
+            await CloseFinishedAsync(requests, cancellationToken).ConfigureAwait(false);
             foreach (var request in requests)
             {
                 var entry = store.Get(request.Id);
@@ -180,10 +238,10 @@ public class SyncService(
                 {
                     entry = NewEntry(request) with { NextAttempt = DateTime.UtcNow };
                 }
-                else if (entry.UserId is null && request.RequestedBy?.JellyfinUser is { } user)
+                else if ((entry.UserId is null && request.RequestedBy?.JellyfinUser is not null) || (request.IsMovie && entry.Movie is null))
                 {
-                    // Einträge aus älteren Fassungen kennen nur den Namen
-                    entry = entry with { UserId = user };
+                    // Einträge aus älteren Fassungen kennen nur den Namen und keine Filme
+                    entry = entry with { UserId = entry.UserId ?? request.RequestedBy?.JellyfinUser, Movie = request.IsMovie ? entry.Movie ?? new MovieJob() : null };
                     store.Save(entry);
                 }
 
@@ -193,7 +251,9 @@ public class SyncService(
                     continue;
                 }
 
-                if (pending && config.WaitForApproval)
+                // Bei einem Film erst, wenn er wirklich geladen werden soll: Nach der Qualität wird gleich gefragt
+                var isDownload = entry.Movie is null || config.Movies == MovieMode.Always || entry.Movie.Quality == MovieQuality.Streaming;
+                if (pending && config.WaitForApproval && isDownload)
                 {
                     if (entry.State == ForwardState.Waiting)
                     {
@@ -203,7 +263,7 @@ public class SyncService(
                     continue;
                 }
 
-                entry = await ProcessAsync(entry, request.Media.TmdbId, request.Type == "tv", Order.From(request), cancellationToken).ConfigureAwait(false);
+                entry = await ProcessAsync(entry, Order.From(request), cancellationToken).ConfigureAwait(false);
                 if (entry.Attempts > 0)
                 {
                     // Ein Dienst ist gestört oder bremst: Pause bis zum nächsten Durchlauf statt weiter anzufragen
@@ -216,14 +276,28 @@ public class SyncService(
                 }
             }
 
-            foreach (var entry in store.GetAll().Where(e => e.Gaps is not null && e.State != ForwardState.Approval && IsDue(e, false, config)))
+            foreach (var entry in store.GetAll().Where(e => (e.Gaps is not null || e.Followed) && e.State != ForwardState.Approval && IsDue(e, false, config)))
             {
-                var tmdbId = ForwardEntry.TmdbIdOf(entry.RequestId);
-                var result = await ProcessAsync(entry, tmdbId, true, new Order(tmdbId, new HashSet<int>(), false, entry.Gaps), cancellationToken).ConfigureAwait(false);
+                var order = entry.Gaps is not null ? new Order(ForwardEntry.TmdbIdOf(entry.RequestId), new HashSet<int>(), false, entry.Gaps)
+                    : await FindRequestAsync(entry, cancellationToken).ConfigureAwait(false) is { } request ? Order.From(request)
+                    : null;
+                if (order is null)
+                {
+                    store.Replace(entry, Closed(entry));
+                    continue;
+                }
+
+                var result = await ProcessAsync(entry, order, cancellationToken).ConfigureAwait(false);
                 if (result.Attempts > 0)
                 {
                     break;
                 }
+            }
+
+            // Das kann bei langen Serien dauern. Wartet gerade ein Captcha, zählt jede Sekunde
+            if (config.MarkInSeerr && !store.GetAll().Exists(e => e is { State: ForwardState.Captcha, Jobs: not null }))
+            {
+                await marker.RunAsync(cancellationToken).ConfigureAwait(false);
             }
 
             _lastError = null;
@@ -255,7 +329,7 @@ public class SyncService(
             var entry = NewEntry(request).With(ForwardState.Ignored, UserText.Of(TextKey.BeforeSetup));
             try
             {
-                entry = entry with { Title = (await forwarder.DescribeAsync(request.Media.TmdbId, request.Type == "tv", cancellationToken).ConfigureAwait(false)).Title };
+                entry = entry with { Title = (await forwarder.DescribeAsync(request.Media.TmdbId, !request.IsMovie, cancellationToken).ConfigureAwait(false)).Title };
             }
             catch (ServiceException)
             {
@@ -314,9 +388,19 @@ public class SyncService(
                 }
             }
 
+            if (updated is { Movie: not null, Jobs: null })
+            {
+                updated = ArrangeMovie(updated, queue);
+            }
+
             if (updated != entry)
             {
-                store.Replace(entry, (updated with { Updated = DateTime.UtcNow }).FinishedSince(entry));
+                updated = (updated with { Updated = DateTime.UtcNow, Hidden = entry.Hidden && updated.State == entry.State }).FinishedSince(entry);
+                store.Replace(entry, updated);
+                if (updated.State == ForwardState.Done && updated.Jobs is null)
+                {
+                    marker.Add(updated);
+                }
             }
 
             // Fehlt der Auftrag schon in der Warteschlange, ist unbekannt, wie viel ankam: dann lieber einmal zu viel einlesen
@@ -324,22 +408,57 @@ public class SyncService(
         }
     }
 
-    /// <summary>Hört auf nachzusehen, sobald eine Anfrage in Seerr erledigt, abgelehnt oder gelöscht ist.</summary>
-    private void CloseFinished(List<SeerrRequest> open)
+    /// <summary>Bringt einen eben geladenen Film unter dem richtigen Namen in Jellyfin.</summary>
+    private ForwardEntry ArrangeMovie(ForwardEntry entry, AwQueue queue)
     {
-        var ids = open.Select(r => r.Id).ToHashSet();
-        var closed = store.GetAll()
-            .Where(e => e.Gaps is null && !ids.Contains(e.RequestId) && (e.NextAttempt is not null || IsUnfinished(e)))
-            .ToList();
-        if (closed.Count > 0)
+        if (entry.State is ForwardState.Error or ForwardState.Cancelled or ForwardState.Captcha)
         {
-            store.Save(closed.Select(e => IsUnfinished(e)
-                ? e.With(ForwardState.Ignored, UserText.Of(TextKey.Closed)) with { NextAttempt = null }
-                : e with { NextAttempt = null }));
+            return entry;
         }
 
-        // Laufende Downloads werden noch zu Ende verfolgt
-        static bool IsUnfinished(ForwardEntry e) => e.Jobs is null && e.State is not (ForwardState.Done or ForwardState.Cancelled or ForwardState.Ignored);
+        var folder = MovieLink.Parse(entry.SeriesUrl)?.SeriesUrl;
+        entry = movieFiles.Rename(entry, folder is not null && queue.Items.Exists(i => i.IsActive && i.SeriesUrl == folder));
+        if (entry.State != ForwardState.Done && entry.Movie!.Path is not null)
+        {
+            // Der Auftrag wurde aus der Warteschlange gelöscht, die Datei ist trotzdem da
+            entry = entry.With(ForwardState.Done, UserText.Of(TextKey.Loaded, 1)) with { Seasons = new() { [0] = new SeasonProgress(null, [0], [0]) } };
+        }
+
+        return entry.State == ForwardState.Done ? entry with { NextAttempt = DateTime.UtcNow + MovieForwarder.ArrivalPause(entry) } : entry;
+    }
+
+    /// <summary>
+    /// Hört auf nachzusehen, sobald eine Anfrage in Seerr abgelehnt oder gelöscht ist. Ist sie dort erledigt, geht es
+    /// weiter, falls noch Folgen erscheinen oder jemand auf „Erneut“ geklickt hat.
+    /// </summary>
+    private async Task CloseFinishedAsync(List<SeerrRequest> open, CancellationToken cancellationToken)
+    {
+        var ids = open.Select(r => r.Id).ToHashSet();
+        var left = store.GetAll().Where(e => e.RequestId > 0 && !e.Followed && !ids.Contains(e.RequestId) && (e.NextAttempt is not null || IsUnfinished(e) || e.Says(TextKey.MovieByHand)));
+        foreach (var entry in left.ToList())
+        {
+            var isCompleted = (await FindRequestAsync(entry, cancellationToken).ConfigureAwait(false))?.Status == SeerrRequest.Completed;
+            store.Replace(entry, isCompleted && (entry.MoreExpected || entry.Manual || (entry.Movie is not null && entry.State == ForwardState.Done))
+                ? entry with { Followed = true }
+                : isCompleted && entry.Says(TextKey.MovieByHand) ? entry.With(ForwardState.Done, UserText.Of(TextKey.MoviePresent)) with { Updated = DateTime.UtcNow }
+                : Closed(entry));
+        }
+    }
+
+    // Laufende Downloads werden noch zu Ende verfolgt
+    private static bool IsUnfinished(ForwardEntry entry) =>
+        entry.Jobs is null && entry.State is not (ForwardState.Done or ForwardState.Cancelled or ForwardState.Ignored);
+
+    private static ForwardEntry Closed(ForwardEntry entry) =>
+        (IsUnfinished(entry) || entry.Says(TextKey.MovieByHand) ? entry.With(ForwardState.Ignored, UserText.Of(TextKey.Closed)) : entry) with { NextAttempt = null, Followed = false };
+
+    /// <summary>Liest die Anfrage zu einem Eintrag, auch wenn sie schon erledigt ist.</summary>
+    /// <returns>Die Anfrage, null wenn sie gelöscht oder abgelehnt ist.</returns>
+    private async Task<SeerrRequest?> FindRequestAsync(ForwardEntry entry, CancellationToken cancellationToken)
+    {
+        // Nach einer Neuinstallation von Seerr kann dieselbe Nummer eine ganz andere Anfrage sein
+        var request = await seerr.GetRequestAsync(entry.RequestId, cancellationToken).ConfigureAwait(false);
+        return request?.CreatedAt == entry.Created && request.Status != SeerrRequest.Declined ? request : null;
     }
 
     private async Task ApproveAsync(SeerrRequest request, CancellationToken cancellationToken)
@@ -355,16 +474,17 @@ public class SyncService(
         }
     }
 
-    private async Task<ForwardEntry> ProcessAsync(ForwardEntry entry, int tmdbId, bool isSeries, Order order, CancellationToken cancellationToken)
+    private async Task<ForwardEntry> ProcessAsync(ForwardEntry entry, Order order, CancellationToken cancellationToken)
     {
         var before = entry;
+        entry = entry with { TmdbId = order.TmdbId };
 
         // Ein fälliger NextAttempt bleibt stehen, damit es nach einem Absturz mittendrin hier weitergeht
         var working = entry.With(ForwardState.Waiting, UserText.Of(TextKey.Working)) with { NextAttempt = DateTime.UtcNow, Updated = DateTime.UtcNow };
         store.Save(working);
         try
         {
-            var details = await forwarder.DescribeAsync(tmdbId, isSeries, cancellationToken).ConfigureAwait(false);
+            var details = await forwarder.DescribeAsync(order.TmdbId, !order.IsMovie, cancellationToken).ConfigureAwait(false);
             entry = entry with { Title = details.Title };
             entry = await forwarder.ForwardAsync(order, details, entry, cancellationToken).ConfigureAwait(false) with { Attempts = 0, Corrected = false };
             // Braucht „Erneut“ erst eine Genehmigung, gilt es danach weiter
@@ -383,14 +503,19 @@ public class SyncService(
             entry = entry with { NextAttempt = DateTime.UtcNow + delay, Attempts = attempts };
         }
 
-        entry = (entry with { Updated = DateTime.UtcNow }).FinishedSince(before);
+        entry = (entry with { Updated = DateTime.UtcNow, Hidden = entry.Hidden && entry.State == before.State }).FinishedSince(before);
         if (!store.Replace(working, entry) && store.Get(entry.RequestId) is { } changed)
         {
             // Währenddessen kam „Erneut“ oder ein Link dazu: das gilt weiter, nur das schon Erledigte wird ergänzt
             store.Save(changed with
             {
-                Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs, OwnJobs = entry.OwnJobs, Target = entry.Target, Audio = entry.Audio
+                Title = entry.Title, SeriesUrl = entry.SeriesUrl, Seasons = entry.Seasons, Jobs = entry.Jobs, OwnJobs = entry.OwnJobs, Target = entry.Target, Audio = entry.Audio, Movie = entry.Movie
             });
+        }
+
+        if (entry.State == ForwardState.Done && (before.State != ForwardState.Done || entry.Seasons != before.Seasons || entry.Movie?.Path != before.Movie?.Path))
+        {
+            marker.Add(entry);
         }
 
         return entry;

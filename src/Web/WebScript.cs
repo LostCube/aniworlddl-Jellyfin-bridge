@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.AniworldBridge.Configuration;
 using Jellyfin.Plugin.AniworldBridge.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -5,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Jellyfin.Plugin.AniworldBridge.Web;
 
-/// <summary>Fügt der Weboberfläche von Jellyfin das Skript hinzu, mit dem Nutzer ihre Downloads sehen und Captchas selbst lösen.</summary>
+/// <summary>Fügt der Weboberfläche von Jellyfin das Skript hinzu, mit dem Nutzer ihre Downloads sehen, Captchas lösen und die Qualität ihrer Filme wählen.</summary>
 public class WebScript : IStartupFilter
 {
     // Die Kennung ändert sich mit jedem Bau, so lädt der Browser nach einem Update die neue Fassung
@@ -24,7 +25,7 @@ public class WebScript : IStartupFilter
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         app.Use((context, following) =>
-            IsStartPage(context.Request) && Plugin.Instance?.Configuration is { } config && (config.AskUsers || config.ShowProgress)
+            IsStartPage(context.Request) && Plugin.Instance?.Configuration is { } config && (config.AskUsers || config.ShowProgress || config.Movies == MovieMode.Ask)
                 ? ResponseEditor.RunAsync(context, following, "text/html", html => Insert(html, UserTexts.Language))
                 : following(context));
         next(app);

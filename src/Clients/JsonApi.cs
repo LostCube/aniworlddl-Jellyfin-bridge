@@ -42,12 +42,21 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
     }
 
     protected Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken) =>
-        RequestAsync(method, path, body, async (response, token) =>
-        {
-            await ThrowOnErrorAsync(response, token).ConfigureAwait(false);
-            return await response.Content.ReadFromJsonAsync<T>(options, token).ConfigureAwait(false)
-                ?? throw new ServiceException(UserText.Of(TextKey.EmptyAnswer, serviceName));
-        }, cancellationToken);
+        RequestAsync(method, path, body, ReadAsync<T>, cancellationToken);
+
+    /// <summary>Liest etwas, das es vielleicht nicht mehr gibt.</summary>
+    /// <typeparam name="T">Art der Antwort.</typeparam>
+    /// <param name="path">Pfad beim Dienst.</param>
+    /// <param name="cancellationToken">Abbruch.</param>
+    /// <returns>Die Antwort oder null.</returns>
+    protected Task<T?> FindAsync<T>(string path, CancellationToken cancellationToken)
+        where T : class =>
+        RequestAsync(
+            HttpMethod.Get,
+            path,
+            null,
+            async (response, token) => response.StatusCode == HttpStatusCode.NotFound ? null : await ReadAsync<T>(response, token).ConfigureAwait(false),
+            cancellationToken);
 
     /// <summary>Holt eine Datei, null wenn es sie gerade nicht gibt.</summary>
     /// <param name="path">Pfad beim Dienst.</param>
@@ -64,6 +73,13 @@ public abstract class JsonApi(IHttpClientFactory httpClientFactory, string servi
             await ThrowOnErrorAsync(response, token).ConfigureAwait(false);
             return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
         }, cancellationToken);
+
+    private async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        await ThrowOnErrorAsync(response, cancellationToken).ConfigureAwait(false);
+        return await response.Content.ReadFromJsonAsync<T>(options, cancellationToken).ConfigureAwait(false)
+            ?? throw new ServiceException(UserText.Of(TextKey.EmptyAnswer, serviceName));
+    }
 
     private async Task ThrowOnErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {

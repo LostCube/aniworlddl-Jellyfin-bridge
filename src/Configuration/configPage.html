@@ -3,7 +3,7 @@
         <div class="content-primary">
             <form class="abForm">
                 <h2 class="sectionTitle">aniworlddl-Jellyfin-bridge</h2>
-                <p data-de="Gibt Serien- und Anime-Anfragen aus Seerr automatisch an den AniWorld-Downloader weiter. Gesucht wird immer zuerst auf AniWorld. SerienStream kommt nur für Serien infrage, die es dort nicht gibt und die kein Anime sind.">Automatically passes series and anime requests from Seerr on to AniWorld-Downloader. It always searches AniWorld first. SerienStream is only used for series that are not there and are not anime.</p>
+                <p data-de="Gibt Anfragen aus Seerr automatisch an den AniWorld-Downloader weiter. Serien sucht es immer zuerst auf AniWorld. SerienStream kommt nur für Serien infrage, die es dort nicht gibt und die kein Anime sind. Filme lassen sich unten einschalten.">Automatically passes requests from Seerr on to AniWorld-Downloader. It always searches AniWorld first for series. SerienStream is only used for series that are not there and are not anime. Movies can be turned on below.</p>
 
                 <div class="selectContainer">
                     <select is="emby-select" data-key="DisplayLanguage" label="Plugin language" data-de="Sprache des Plugins">
@@ -25,6 +25,13 @@
                 <div class="inputContainer">
                     <input is="emby-input" type="password" autocomplete="off" data-key="SeerrApiKey" label="API key" data-de="API-Key" />
                     <div class="fieldDescription" data-de="Steht in Seerr in den Einstellungen unter „Allgemein“.">You find it in Seerr in the settings under “General”.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input is="emby-checkbox" type="checkbox" data-key="MarkInSeerr" />
+                        <span data-de="Fertige Downloads in Seerr abhaken">Mark finished downloads as available in Seerr</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription" data-de="Sobald alles in Jellyfin angekommen ist, auch bei Downloads, die du im Downloader selbst gestartet hast. Seerr schafft das allein nicht, wenn es Staffeln anders zählt als AniWorld. Eine laufende Staffel ist abgehakt, wenn alle bisher erschienenen Folgen da sind, neue kommen weiter automatisch.">As soon as everything has arrived in Jellyfin, including downloads you started in the downloader yourself. Seerr can’t do this on its own if it counts seasons differently from AniWorld. A running season counts as available once all episodes released so far are here, new ones still follow automatically.</div>
                 </div>
 
                 <h3>AniWorld-Downloader</h3>
@@ -54,6 +61,16 @@
                         <span data-de="Weitergegebene Anfragen in Seerr genehmigen">Approve passed-on requests in Seerr</span>
                     </label>
                     <div class="fieldDescription checkboxFieldDescription" data-de="Sonst bleiben sie dort als „ausstehend“ stehen, obwohl sie schon laden.">Otherwise they stay “pending” there although they are already downloading.</div>
+                </div>
+
+                <h3 data-de="Filme">Movies</h3>
+                <div class="selectContainer">
+                    <select is="emby-select" data-key="Movies" label="Movie requests" data-de="Filmanfragen">
+                        <option value="Off" data-de="Nicht weitergeben">Do not pass on</option>
+                        <option value="Ask" data-de="Jedes Mal nach der Qualität fragen">Ask for the quality every time</option>
+                        <option value="Always" data-de="Immer über den Downloader laden">Always use the downloader</option>
+                    </select>
+                    <div class="fieldDescription" data-de="Der Downloader hat Filme nur in Streaming-Qualität. Beim Fragen wählt in Jellyfin, wer den Film angefragt hat: gleich laden oder gute Qualität. Filme in guter Qualität lädt das Plugin nicht, sie bleiben in Seerr offen, bis du sie von Hand ablegst. Anfragen in 4K gehen nie an den Downloader. Noch offene Filmanfragen kommen mit dran.">The downloader only has movies in streaming quality. When asked, whoever requested the movie chooses in Jellyfin: download it right away or good quality. The plugin does not download movies in good quality, they stay open in Seerr until you add them by hand. Requests in 4K never go to the downloader. Movie requests that are still open are included.</div>
                 </div>
 
                 <h3 data-de="Anzeige in Jellyfin">Display in Jellyfin</h3>
@@ -90,7 +107,7 @@
 
                 <h3>Download</h3>
                 <div class="selectContainer">
-                    <select is="emby-select" data-key="Language" label="Language of the episodes" data-de="Sprache der Folgen">
+                    <select is="emby-select" data-key="Language" label="Language of episodes and movies" data-de="Sprache der Folgen und Filme">
                         <option value="German Dub" data-de="Deutsch gesprochen (German Dub)">German audio (German Dub)</option>
                         <option value="German Sub" data-de="Deutsche Untertitel (German Sub)">German subtitles (German Sub)</option>
                         <option value="English Dub" data-de="Englisch gesprochen (English Dub)">English audio (English Dub)</option>
@@ -105,7 +122,7 @@
                         <option value="English Dub" data-de="Englisch gesprochen (English Dub)">English audio (English Dub)</option>
                         <option value="English Sub" data-de="Englische Untertitel (English Sub)">English subtitles (English Sub)</option>
                     </select>
-                    <div class="fieldDescription" data-de="Gilt für Staffeln, die es in der ersten Sprache nicht gibt.">Used for seasons that are not available in the first language.</div>
+                    <div class="fieldDescription" data-de="Gilt für Staffeln und Filme, die es in der ersten Sprache nicht gibt.">Used for seasons and movies that are not available in the first language.</div>
                 </div>
                 <div class="selectContainer">
                     <select is="emby-select" data-key="DefaultAudio" label="Default audio track" data-de="Standardtonspur">
@@ -151,6 +168,10 @@
             <p data-de="Offene Anfragen werden täglich noch einmal geprüft, damit neue Folgen nachkommen. Was du gelöscht oder abgebrochen hast, wird dabei nicht wieder geladen. „Erneut“ lädt alles, was fehlt.">Open requests are checked again every day so that new episodes follow. Anything you deleted or cancelled is not downloaded again. “Retry” downloads everything that is missing.</p>
             <p><span class="abState"></span> <a is="emby-linkbutton" class="button-link abQueue" target="_blank" rel="noopener" data-de="Warteschlange im Downloader öffnen" hidden>Open the queue in the downloader</a></p>
             <div class="abEntries"></div>
+            <div class="abClearArea" style="display: none">
+                <button is="emby-button" type="button" class="raised abClear"><span data-de="Verlauf leeren">Clear history</span></button>
+                <div class="fieldDescription" data-de="Löscht alles Erledigte aus dieser Liste. Woran das Plugin noch arbeitet, bleibt stehen, das kannst du einzeln löschen. Dateien und Anfragen in Seerr bleiben unberührt. Solange es eine Anfrage in Seerr gibt, lädt das Plugin dafür nichts doppelt, und der Eintrag kommt wieder, sobald es etwas Neues gibt.">Deletes everything settled from this list. What the plugin is still working on stays, you can delete that one by one. Files and requests in Seerr are not touched. As long as a request exists in Seerr, the plugin downloads nothing twice for it, and the entry comes back as soon as there is something new.</div>
+            </div>
         </div>
     </div>
 
@@ -159,7 +180,7 @@
             const pluginId = '6f0b7c1e-3d5a-4b7e-9a52-1c8e4f7d2a90';
             const page = document.querySelector('#AniworldBridgePage');
             const labels = {
-                Waiting: ['Waiting', 'Wartet'], Approval: ['Needs approval', 'Braucht Genehmigung'], Sent: ['Sent', 'Übergeben'],
+                Waiting: ['Waiting', 'Wartet'], Approval: ['Needs approval', 'Braucht Genehmigung'], Choice: ['Choose quality', 'Qualität wählen'], Sent: ['Sent', 'Übergeben'],
                 Downloading: ['Downloading', 'Lädt'], Captcha: ['Captcha needed', 'Captcha nötig'], Done: ['Done', 'Fertig'],
                 Cancelled: ['Cancelled', 'Abgebrochen'], NotFound: ['Not found', 'Nicht gefunden'], Error: ['Error', 'Fehler'],
                 Ignored: ['Skipped', 'Übersprungen']
@@ -255,22 +276,47 @@
                 input.type = 'url';
                 input.className = 'emby-input';
                 input.value = entry.Link || '';
-                input.placeholder = 'https://aniworld.to/anime/stream/…';
+                input.placeholder = entry.IsMovie ? 'https://filmpalast.to/stream/…' : 'https://aniworld.to/anime/stream/…';
                 input.setAttribute('aria-label', t('Link for ', 'Link zu ') + entry.Title);
                 const hint = document.createElement('div');
                 hint.className = 'fieldDescription';
-                hint.textContent = t('Link to the series or to a single season on AniWorld or SerienStream. Leave it empty for the automatic search.', 'Link zur Serie oder zu einer einzelnen Staffel auf AniWorld oder SerienStream. Leer lassen für die automatische Suche.');
+                hint.textContent = entry.IsMovie
+                    ? t('Link to the movie on FilmPalast, MegaKino, Filmo or AniWorld. Leave it empty for the automatic search.', 'Link zum Film auf FilmPalast, MegaKino, Filmo oder AniWorld. Leer lassen für die automatische Suche.')
+                    : t('Link to the series or to a single season on AniWorld or SerienStream. Leave it empty for the automatic search.', 'Link zur Serie oder zu einer einzelnen Staffel auf AniWorld oder SerienStream. Leer lassen für die automatische Suche.');
                 body.append(input, hint);
                 const close = () => { editing = false; form.remove(); return refresh(); };
                 form.append(body, button(t('Apply', 'Übernehmen')), button(t('Cancel', 'Abbrechen'), close));
                 form.addEventListener('submit', event => {
                     event.preventDefault();
                     call('POST', 'Link/' + entry.RequestId, { Url: input.value }).then(close, () => {
-                        hint.textContent = t('This link does not fit. A valid one looks like ', 'Dieser Link passt nicht. Erwartet wird zum Beispiel ') + 'https://aniworld.to/anime/naruto ' + t('or', 'oder') + ' https://serienstream.to/serie/chernobyl/staffel-1.';
+                        const [one, other] = entry.IsMovie
+                            ? ['https://filmpalast.to/stream/oppenheimer', 'https://aniworld.to/anime/stream/naruto/filme/film-1']
+                            : ['https://aniworld.to/anime/naruto', 'https://serienstream.to/serie/chernobyl/staffel-1'];
+                        hint.textContent = t('This link does not fit. A valid one looks like ', 'Dieser Link passt nicht. Erwartet wird zum Beispiel ') + one + t(' or ', ' oder ') + other + '.';
                     });
                 });
                 row.after(form);
                 input.focus();
+            }
+
+            // Der erste Klick fragt nur nach. Solange darf die Aktualisierung den Knopf nicht wegnehmen
+            function askTwice(element, label, onConfirm) {
+                const reset = () => {
+                    if (!element.dataset.text) return;
+                    label.textContent = element.dataset.text;
+                    delete element.dataset.text;
+                    editing = false;
+                };
+                if (element.dataset.text) {
+                    reset();
+                    return onConfirm();
+                }
+
+                if (editing) return;
+                editing = true;
+                element.dataset.text = label.textContent;
+                label.textContent = t('Really delete?', 'Wirklich löschen?');
+                setTimeout(reset, 4000);
             }
 
             function renderEntry(entry) {
@@ -279,9 +325,13 @@
                 row.className = 'listItem listItem-border';
                 const body = document.createElement('div');
                 body.className = 'listItemBody two-line';
+                // Am Handy rutschen die Knöpfe unter den Text
+                row.style.flexWrap = 'wrap';
+                body.style.flex = '1 1 20rem';
                 const title = document.createElement('div');
                 title.className = 'listItemBodyText';
-                title.textContent = entry.Title + ': ' + (labels[entry.State] ? t(...labels[entry.State]) : entry.State);
+                const label = entry.IsByHand ? ['By hand', 'Von Hand'] : labels[entry.State];
+                title.textContent = entry.Title + ': ' + (label ? t(...label) : entry.State);
                 const info = document.createElement('div');
                 info.className = 'listItemBodyText secondary';
                 info.style.whiteSpace = 'normal';
@@ -289,6 +339,7 @@
                     entry.Message,
                     entry.IsGap && t('missing episodes', 'fehlende Folgen'),
                     entry.IsAudio && t('missing audio', 'fehlende Tonspur'),
+                    entry.IsMovie && t('movie', 'Film'),
                     entry.RequestedBy && t('by ', 'von ') + entry.RequestedBy,
                     new Date(entry.Updated).toLocaleString(),
                     entry.NextAttempt && entry.State !== 'Waiting' && t('next check ', 'nächste Prüfung ') + new Date(entry.NextAttempt).toLocaleString()
@@ -313,12 +364,14 @@
                     if (!queue.hidden) window.open(queue.href, '_blank', 'noopener');
                     if (!entry.Active) return act('Retry')();
                 };
-                row.append(
-                    body,
-                    entry.State === 'Approval' ? button(t('Approve', 'Genehmigen'), act('Approve'))
-                        : entry.State === 'Captcha' ? button(t('Solve captcha', 'Captcha lösen'), solve)
-                        : button(t('Retry', 'Erneut'), act('Retry')),
-                    button('Link', () => editLink(row, entry)));
+                const choose = quality => () => call('POST', 'Movie/' + entry.RequestId + '/' + quality).then(refresh);
+                const main = entry.State === 'Choice' ? [button(t('Streaming quality', 'Streaming-Qualität'), choose('Streaming')), button(t('Good quality', 'Gute Qualität'), choose('Good'))]
+                    : entry.IsByHand ? [button(t('Download anyway', 'Doch laden'), choose('Streaming'))]
+                    : entry.State === 'Approval' ? [button(t('Approve', 'Genehmigen'), act('Approve'))]
+                    : entry.State === 'Captcha' ? [button(t('Solve captcha', 'Captcha lösen'), solve)]
+                    : [button(t('Retry', 'Erneut'), act('Retry'))];
+                const remove = button(t('Delete', 'Löschen'), () => askTwice(remove, remove, () => call('DELETE', 'History/' + entry.RequestId).then(refresh, refresh)));
+                row.append(body, ...main, button('Link', () => editLink(row, entry)), ...(entry.Active || entry.State === 'Waiting' ? [] : [remove]));
                 return row;
             }
 
@@ -327,7 +380,9 @@
                     page.querySelector('.abState').textContent = status.LastError ? t('Problem: ', 'Störung: ') + status.LastError
                         : status.LastSync ? t('Last checked: ', 'Zuletzt abgefragt: ') + new Date(status.LastSync).toLocaleString()
                         : t('Not checked yet.', 'Noch nicht abgefragt.');
-                    if (!editing) page.querySelector('.abEntries').replaceChildren(...status.Entries.map(renderEntry));
+                    if (editing) return;
+                    page.querySelector('.abEntries').replaceChildren(...status.Entries.map(renderEntry));
+                    page.querySelector('.abClearArea').style.display = status.Entries.length ? '' : 'none';
                 });
             }
 
@@ -421,6 +476,9 @@
 
             // Gleich umstellen, der Verlauf folgt nach dem Speichern
             page.querySelector('[data-key=DisplayLanguage]').addEventListener('change', event => setLanguage(event.target.value));
+
+            const clear = page.querySelector('.abClear');
+            clear.addEventListener('click', () => askTwice(clear, clear.querySelector('span'), () => call('DELETE', 'History').then(refresh, refresh)));
 
             page.querySelector('.abTest').addEventListener('click', () => {
                 const result = page.querySelector('.abTestResult');

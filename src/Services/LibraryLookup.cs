@@ -44,6 +44,60 @@ public partial class LibraryLookup(ILibraryManager libraryManager)
         return new LibrarySeries([.. copies.SelectMany(c => c.Episodes)], copies.FirstOrDefault().Folder);
     }
 
+    /// <summary>Sucht einen Film in allen Bibliotheken.</summary>
+    /// <param name="tmdbId">Nummer bei TMDB.</param>
+    /// <param name="imdbId">Nummer bei IMDb.</param>
+    /// <returns>Der Film oder null.</returns>
+    public BaseItem? FindMovie(int tmdbId, string? imdbId)
+    {
+        var ids = new Dictionary<string, string[]> { [nameof(MetadataProvider.Tmdb)] = [tmdbId.ToString(CultureInfo.InvariantCulture)] };
+        if (!string.IsNullOrEmpty(imdbId))
+        {
+            ids[nameof(MetadataProvider.Imdb)] = [imdbId];
+        }
+
+        return libraryManager.GetItemList(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.Movie], IsVirtualItem = false, Recursive = true, HasAnyProviderIds = ids
+        }).FirstOrDefault();
+    }
+
+    /// <summary>Sucht einen Film, den Jellyfin zwar hat, aber nicht erkannt hat. Ohne das käme er ein zweites Mal.</summary>
+    /// <param name="titles">Bekannte Titel.</param>
+    /// <param name="year">Erscheinungsjahr.</param>
+    /// <returns>Der Film oder null.</returns>
+    public BaseItem? FindUnknownMovie(IReadOnlyCollection<string> titles, int? year) =>
+        libraryManager.GetItemList(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.Movie], IsVirtualItem = false, Recursive = true, HasTmdbId = false })
+            .FirstOrDefault(m => m.ProductionYear is null ? Titles.IsSame(m.Name, titles) : m.ProductionYear == year && Titles.IsSameFilm(m.Name, titles));
+
+    /// <summary>
+    /// Sucht einen Film, den der Downloader von AniWorld geholt und dort abgelegt hat, wo die Serie liegt.
+    /// Jellyfin führt ihn als Special. Nur unter dem Namen des Downloaders ist sicher, dass die Nummer die der Seite ist.
+    /// </summary>
+    /// <param name="series">Die Serie, so wie die Seite sie führt.</param>
+    /// <param name="number">Nummer unter den Filmen der Serie.</param>
+    /// <returns>Das Special oder null.</returns>
+    public BaseItem? FindSpecial(AwSeries series, int number) =>
+        string.IsNullOrEmpty(series.Imdb) ? null
+            : FindSeries(0, series.Imdb)
+                .SelectMany(s => libraryManager.GetItemList(new InternalItemsQuery
+                {
+                    IncludeItemTypes = [BaseItemKind.Episode], AncestorIds = [s.Id], IsVirtualItem = false, Recursive = true
+                }))
+                .FirstOrDefault(e => IsNamedByDownloader(e.Path ?? string.Empty, series, 0, number));
+
+    /// <summary>Wo ein Ordner des Downloaders in Jellyfin liegt.</summary>
+    /// <param name="folder">Name des Ordners, z. B. "Filme".</param>
+    /// <returns>Die Pfade, leer wenn er zu keiner Bibliothek gehört.</returns>
+    public List<string> FindRoots(string folder)
+    {
+        var locations = libraryManager.GetVirtualFolders().SelectMany(f => f.Locations).Select(l => l.TrimEnd('/', '\\')).ToList();
+        var same = locations.FindAll(l => folder.Equals(Path.GetFileName(l), StringComparison.OrdinalIgnoreCase));
+
+        // Meist ist es der Ordner der Bibliothek selbst, manchmal einer darin
+        return same.Count > 0 ? same : [.. locations.Select(l => Path.Combine(l, folder)).Where(Directory.Exists)];
+    }
+
     /// <summary>Sucht in allen Serien nach Folgen, die mitten in einer Staffel fehlen. Fragt nur Jellyfin.</summary>
     /// <returns>Die Serien mit Lücken nach Titel.</returns>
     public List<SeriesGap> FindGaps() =>

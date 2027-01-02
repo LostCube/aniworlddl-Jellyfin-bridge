@@ -14,6 +14,9 @@ public enum ForwardState
     /// <summary>Braucht erst eine Genehmigung.</summary>
     Approval,
 
+    /// <summary>Jemand muss noch wählen, in welcher Qualität ein Film kommen soll.</summary>
+    Choice,
+
     /// <summary>An den Downloader übergeben, steht dort in der Warteschlange.</summary>
     Sent,
 
@@ -35,7 +38,7 @@ public enum ForwardState
     /// <summary>Etwas hat nicht geklappt, der Grund steht in der Meldung.</summary>
     Error,
 
-    /// <summary>Wird bewusst nicht weitergegeben, z. B. Filme.</summary>
+    /// <summary>Wird bewusst nicht weitergegeben, z. B. ein Film in guter Qualität.</summary>
     Ignored
 }
 
@@ -61,6 +64,25 @@ public record AudioFile(string Path, bool IsDone = false, bool KeptDefault = fal
 /// <param name="Sample">Adresse der Probefolge.</param>
 /// <param name="Files">Die übergebenen Folgen nach ihrer Adresse.</param>
 public record AudioJob(string Language, bool Confirmed = false, string? Sample = null, Dictionary<string, AudioFile>? Files = null);
+
+/// <summary>In welcher Qualität ein Film kommen soll.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<MovieQuality>))]
+public enum MovieQuality
+{
+    /// <summary>Gleich über den Downloader.</summary>
+    Streaming,
+
+    /// <summary>In guter Qualität. Der Downloader lässt die Finger davon.</summary>
+    Good
+}
+
+/// <summary>Gesetzt, wenn ein Film angefragt ist und keine Serie.</summary>
+/// <param name="Quality">Die gewünschte Qualität, null solange niemand gewählt hat.</param>
+/// <param name="Name">So sollen Ordner und Datei am Ende heißen, null bei einem Auftrag, den jemand selbst gestartet hat.</param>
+/// <param name="PageTitle">Titel auf der Seite, danach benennt der Downloader die Datei zuerst.</param>
+/// <param name="Sent">Wann er zuletzt an den Downloader ging.</param>
+/// <param name="Path">Wo der Film in Jellyfin liegt, falls es ihn dort nicht unter seiner TMDB-Nummer gibt.</param>
+public record MovieJob(MovieQuality? Quality = null, string? Name = null, string? PageTitle = null, DateTime Sent = default, string? Path = null);
 
 /// <summary>Bearbeitungsstand einer Anfrage aus Seerr.</summary>
 /// <param name="RequestId">Nummer in Seerr.</param>
@@ -88,6 +110,10 @@ public record AudioJob(string Language, bool Confirmed = false, string? Sample =
 /// <param name="Finished">Wann zuletzt ein Download fertig wurde. Die tägliche Prüfung ändert daran nichts.</param>
 /// <param name="Gaps">Fehlende Folgen je Staffel, wenn der Eintrag eine Lücke in Jellyfin schließt. Dazu gibt es keine Anfrage in Seerr, die Nummer ist deshalb negativ.</param>
 /// <param name="Audio">Gesetzt, wenn zu den Folgen in <paramref name="Gaps"/> nur eine Tonspur fehlt.</param>
+/// <param name="Movie">Gesetzt, wenn es um einen Film geht.</param>
+/// <param name="Followed">In Seerr ist die Anfrage erledigt, das Plugin sieht trotzdem weiter nach, etwa nach neuen Folgen.</param>
+/// <param name="TmdbId">Nummer bei TMDB, null bei Einträgen aus älteren Fassungen.</param>
+/// <param name="Hidden">Aus dem Verlauf gelöscht. Der Stand bleibt, solange es die Anfrage in Seerr gibt, sonst würde alles noch einmal geladen.</param>
 public record ForwardEntry(
     int RequestId,
     DateTime Created,
@@ -113,9 +139,24 @@ public record ForwardEntry(
     bool Corrected = false,
     DateTime? Finished = null,
     Dictionary<int, List<int>>? Gaps = null,
-    AudioJob? Audio = null)
+    AudioJob? Audio = null,
+    MovieJob? Movie = null,
+    bool Followed = false,
+    int? TmdbId = null,
+    bool Hidden = false)
 {
     private const int AudioOffset = 1_000_000_000;
+
+    /// <summary>
+    /// Gets a value indicating whether hier nichts mehr zu tun ist. Eine fertige Serie zählt dazu, auch wenn noch Folgen
+    /// erscheinen: Der Eintrag kommt von selbst wieder, sobald es etwas Neues gibt. Ein Film, den jemand von Hand
+    /// besorgen muss, ist dagegen noch offen.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsSettled =>
+        Jobs is null
+        && !Says(TextKey.MovieByHand)
+        && (State is ForwardState.Done or ForwardState.Cancelled or ForwardState.Ignored || (State is ForwardState.NotFound or ForwardState.Error && NextAttempt is null));
 
     /// <summary>Nummer eines Eintrags, zu dem es keine Anfrage in Seerr gibt.</summary>
     /// <param name="tmdbId">Nummer der Serie bei TMDB.</param>
@@ -153,8 +194,16 @@ public record ForwardEntry(
     /// <param name="state">Der Zustand.</param>
     /// <param name="text">Die Erklärung.</param>
     /// <returns>Der geänderte Eintrag.</returns>
-    public ForwardEntry With(ForwardState state, UserText text) =>
-        this with { State = state, Text = text, Message = text.In(UserTexts.English) ?? text.Key };
+    public ForwardEntry With(ForwardState state, UserText text)
+    {
+        var fitting = Movie is null ? text : text.ForMovie();
+        return this with { State = state, Text = fitting, Message = fitting.In(UserTexts.English) ?? fitting.Key };
+    }
+
+    /// <summary>Ob gerade diese Erklärung gilt.</summary>
+    /// <param name="key">Der Schlüssel.</param>
+    /// <returns>Ob sie es ist.</returns>
+    public bool Says(TextKey key) => Text?.Key == key.ToString();
 
     /// <summary>Die Erklärung in der eingestellten Sprache.</summary>
     /// <returns>Der Satz für den Verlauf.</returns>
@@ -166,6 +215,16 @@ public record ForwardEntry(
     /// <returns>Ob es erlaubt ist.</returns>
     public bool IsVisibleTo(Guid userId, bool isAdmin) =>
         isAdmin || (UserId is { } owner && owner != Guid.Empty && owner == userId);
+
+    /// <summary>Ob jemand gefragt wird, in welcher Qualität der Film kommen soll. Admins erst, wenn der Anfragende eine Weile nicht antwortet.</summary>
+    /// <param name="userId">Das Jellyfin-Konto.</param>
+    /// <param name="isAdmin">Ob es ein Admin ist.</param>
+    /// <param name="now">Aktuelle Zeit.</param>
+    /// <returns>Ob die Frage erscheint.</returns>
+    public bool AsksForQuality(Guid userId, bool isAdmin, DateTime now) =>
+        State == ForwardState.Choice
+        && IsVisibleTo(userId, isAdmin)
+        && (UserId == userId || UserId is null || UserId == Guid.Empty || now - Created >= TimeSpan.FromHours(1));
 
     /// <summary>Ob jemand die Abfrage der Seite zu dieser Anfrage beantworten darf.</summary>
     /// <param name="userId">Das Jellyfin-Konto.</param>
@@ -237,6 +296,19 @@ public class RequestStore(ILogger<RequestStore> logger)
             var temp = FilePath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(all.Values));
             File.Move(temp, FilePath, true);
+        }
+    }
+
+    public void Remove(IReadOnlyCollection<int> requestIds)
+    {
+        lock (_lock)
+        {
+            foreach (var id in requestIds)
+            {
+                Load().Remove(id);
+            }
+
+            Save();
         }
     }
 
