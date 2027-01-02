@@ -127,11 +127,20 @@ public class MovieFiles(ILibraryManager libraryManager, LibraryLookup library, I
 
         if (!Directory.Exists(folder))
         {
-            Directory.CreateDirectory(folder);
-            if (!OperatingSystem.IsWindows())
+            if (!isFolderInUse && old.Length > root.Length && Directory.EnumerateFileSystemEntries(old).Take(2).Count() == 1)
             {
-                // Sonst dürfte ihn vielleicht nur Jellyfin ändern
-                File.SetUnixFileMode(folder, File.GetUnixFileMode(old));
+                // Den Ordner selbst umbenennen, dann gehört er weiter dem Downloader und lässt sich ändern wie vorher
+                Directory.Move(old, folder);
+                file = Path.Combine(folder, Path.GetFileName(file));
+                old = Path.GetDirectoryName(old)!;
+            }
+            else
+            {
+                Directory.CreateDirectory(folder);
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(folder, File.GetUnixFileMode(folder) | File.GetUnixFileMode(old));
+                }
             }
         }
 

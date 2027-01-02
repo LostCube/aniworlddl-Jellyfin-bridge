@@ -45,6 +45,27 @@ public sealed class MovieFilesTests : IDisposable
     }
 
     [Fact]
+    public void Ordner_BehaeltSeineRechte()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const UnixFileMode Shared = (UnixFileMode)0b111_111_101;
+        var alone = Add("Film 1 (2020)/Film 1 (2020).mkv");
+        File.SetUnixFileMode(Path.GetDirectoryName(alone)!, Shared);
+        Assert.Equal(Shared, File.GetUnixFileMode(Path.GetDirectoryName(MovieFiles.Rename(_root, alone, "Der erste (2020)", false))!));
+
+        // Liegt noch etwas daneben, entsteht ein neuer Ordner, aber nie mit weniger Rechten
+        var shared = Add("Film 2 (2020)/Film 2 (2020).mkv");
+        Add("Film 2 (2020)/poster.jpg");
+        File.SetUnixFileMode(Path.GetDirectoryName(shared)!, Shared);
+        Assert.Equal(Shared, File.GetUnixFileMode(Path.GetDirectoryName(MovieFiles.Rename(_root, shared, "Der zweite (2020)", false))!) & Shared);
+        Assert.True(File.Exists(Path.Combine(_root, "Film 2 (2020)", "poster.jpg")));
+    }
+
+    [Fact]
     public void LeererOrdner_BleibtStehen_WennDerDownloaderIhnNochBraucht()
     {
         var file = Add("Serie/Season 00/Serie S00E001.mkv");
